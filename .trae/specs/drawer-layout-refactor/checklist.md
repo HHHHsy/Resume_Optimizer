@@ -1,0 +1,21 @@
+# Checklist
+
+- [x] `context/ResumeContext.tsx` 新增 `editorMode`、`setEditorMode`、`setOptimizedResume`
+- [x] AI 优化完成后能在表单模式下刷新表单字段
+  - 修复：使用 `useEffect` 监听 `isOptimizing` 从 `true→false` 转变，读取最新的 `optimizedResume` 重解析
+- [x] `react-hook-form` 依赖已安装
+- [x] `utils/markdownFormBridge.ts` 文件存在，`markdownToFormData` 和 `formDataToMarkdown` 函数实现正确
+- [x] `ResumeFormData` 接口包含 name, title, experience, education, skills, certifications 字段
+- [x] `components/DrawerMenu.tsx` 可折叠，64px 收起 / 260px 展开，动画平滑
+- [x] 抽屉菜单包含模板库（≥2 个模板）、编辑项（模式切换）、设置入口
+- [x] 选择模板后 `optimizedResume` 更新，中间编辑区和预览区同步刷新
+  - 修复：同时调用 `setResumeText` + `setOptimizedResume`；FormEditor 监听 `optimizedResume` 外部变更自动重解析
+- [x] `components/FormEditor.tsx` 使用 react-hook-form，所有字段齐全
+- [x] 表单字段变更 300ms 防抖后更新 `optimizedResume` ↔ 右侧预览刷新
+- [x] FormEditor 顶部有 AI 优化按钮和岗位要求输入框
+- [x] `components/ResumeEditor.tsx` 已移除底部按钮和岗位输入（仅保留文本域+上传）
+- [x] `components/HomeContent.tsx` 三区域布局（DrawerMenu + 中间编辑器 + ResumePreview）
+- [x] 中间区域根据 `editorMode` 正确切换 ResumeEditor / FormEditor
+- [x] 右侧预览区复用原组件，导出 PDF 按钮正常工作
+- [x] 整体布局无水平溢出，各区域有独立滚动
+- [x] 不重复实现 AI API 调用、PDF 导出、文件解析等已有功能
