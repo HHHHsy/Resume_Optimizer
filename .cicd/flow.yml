@@ -1,0 +1,54 @@
+# 云效流水线配置
+# 触发条件：推送到 main 分支时自动执行
+
+stages:
+  # ============================================
+  # Stage 1: Docker 镜像构建 & 推送到 ACR
+  # ============================================
+  - stage: 镜像构建
+    name: docker-build
+    jobs:
+      - job: build-and-push
+        name: 构建并推送镜像
+        steps:
+          - step: 镜像构建并推送至阿里云容器镜像服务
+            name: docker-push
+            stepType: docker_build
+            properties:
+              # 你的 ACR 仓库地址
+              image: crpi-3au7e39aurpzxdx4.cn-hongkong.personal.cr.aliyuncs.com/my_docker_imagep_ruan/resume-optimizer:latest
+              dockerfilePath: Dockerfile
+              contextPath: .
+
+  # ============================================
+  # Stage 2: 部署到 ECS 服务器
+  # ============================================
+  - stage: 部署
+    name: deploy
+    jobs:
+      - job: deploy-to-ecs
+        name: 部署到服务器
+        steps:
+          - step: 主机部署
+            name: deploy
+            stepType: host_deploy
+            properties:
+              # SSH 到服务器，执行部署脚本
+              script: |
+                # 拉取最新镜像
+                docker pull crpi-3au7e39aurpzxdx4.cn-hongkong.personal.cr.aliyuncs.com/my_docker_imagep_ruan/resume-optimizer:latest
+
+                # 停止并删除旧容器（如果存在）
+                docker stop resume-optimizer 2>/dev/null || true
+                docker rm resume-optimizer 2>/dev/null || true
+
+                # 启动新容器
+                docker run -d \
+                  --name resume-optimizer \
+                  --restart=unless-stopped \
+                  -p 3000:3000 \
+                  --env-file /root/resume-optimizer/.env \
+                  crpi-3au7e39aurpzxdx4.cn-hongkong.personal.cr.aliyuncs.com/my_docker_imagep_ruan/resume-optimizer:latest
+
+                # 清理悬空镜像
+                docker image prune -f
