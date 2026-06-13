@@ -29,6 +29,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# fonts (downloaded at build time)
+/public/fonts/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts

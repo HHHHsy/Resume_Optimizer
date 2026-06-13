@@ -35,7 +35,8 @@ export function applyOperations(markdown: string, operations: Operation[]): stri
     }
   }
 
-  return result;
+  // 去重：检测内容是否自我重复，保留第一份
+  return deduplicateResume(result);
 }
 
 /**
@@ -46,7 +47,7 @@ export function applyOperations(markdown: string, operations: Operation[]): stri
  * - 匹配时忽略大小写
  */
 function applyReplaceSection(markdown: string, section: string, content: string): string {
-  // 去掉 content 开头可能自带的重复章节标题（AI 有时会在 content 中包含标题）
+  // 去掉 content 开头可能自带的重复章节标题
   const sectionPattern = new RegExp(`^##\\s+${section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\n*`, "i");
   const cleanContent = content.replace(sectionPattern, "").trim();
 
@@ -56,23 +57,45 @@ function applyReplaceSection(markdown: string, section: string, content: string)
     "im"
   );
 
-  // 先检测章节是否存在
-  if (!regex.test(markdown)) {
-    // 不存在 → 追加为新章节
+  // 1) ## 标题存在 → 精准替换
+  if (regex.test(markdown)) {
+    const replaceRegex = new RegExp(
+      `(^##\\s+${escapedSection}\\s*)$\\n([\\s\\S]*?)(?=\\n##\\s|$)`,
+      "im"
+    );
+    return markdown.replace(replaceRegex, (_match, heading: string) => {
+      return `${heading}\n${cleanContent}`;
+    });
+  }
+
+  // 2) 整个文档没有 ## 标题 → 原始简历是纯文本格式，尝试按纯文本查找并替换
+  if (!/^##\s/m.test(markdown)) {
+    // 查找纯文本形式的章节标题（如 "核心项目经历"、"教育经历" 等）
+    const plainRegex = new RegExp(
+      `(^${escapedSection}\\s*)$\\n([\\s\\S]*?)(?=\\n(?:${escapedSection}|$))`,
+      "im"
+    );
+    if (plainRegex.test(markdown)) {
+      const replaceRegex = new RegExp(
+        `(^${escapedSection}\\s*)$\\n([\\s\\S]*?)(?=\\n(?:${escapedSection}|$))`,
+        "im"
+      );
+      return markdown.replace(replaceRegex, (_match, _heading: string) => {
+        return `## ${section}\n${cleanContent}`;
+      });
+    }
+    // 纯文本也找不到 → 追加
     const trimmed = markdown.trimEnd();
     return trimmed
       ? `${trimmed}\n\n## ${section}\n${cleanContent}`
       : `## ${section}\n${cleanContent}`;
   }
 
-  // 存在 → 替换（需要新 RegExp，因为 test() 修改了 lastIndex）
-  const replaceRegex = new RegExp(
-    `(^##\\s+${escapedSection}\\s*)$\\n([\\s\\S]*?)(?=\\n##\\s|$)`,
-    "im"
-  );
-  return markdown.replace(replaceRegex, (_match, heading: string) => {
-    return `${heading}\n${cleanContent}`;
-  });
+  // 3) 文档有 ## 标题，但找不到该章节 → 追加
+  const trimmed = markdown.trimEnd();
+  return trimmed
+    ? `${trimmed}\n\n## ${section}\n${cleanContent}`
+    : `## ${section}\n${cleanContent}`;
 }
 
 /**
@@ -101,4 +124,50 @@ function applyModifyText(markdown: string, oldText: string, newText: string): st
   }
   // 使用 split + join 实现全部匹配替换（而非仅替换首个）
   return markdown.split(oldText).join(newText);
+}
+
+// ══════════════════════════════════════════
+// 去重保护
+// ══════════════════════════════════════════
+
+/**
+ * 检测并移除内容中的自我重复块
+ * AI 有时会在 newText 中包含 oldText 导致 split/join 产生多份拷贝
+ * 此函数检测 # 姓名行重复出现的情况，只保留第一份完整简历
+ */
+function deduplicateResume(markdown: string): string {
+  // 找到所有 # 开头但不是 ## 的行（即姓名标题行）
+  const nameLineRegex = /^(# .+)$/gm;
+  const matches: Array<{ index: number; 0: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = nameLineRegex.exec(markdown)) !== null) {
+    matches.push({ index: m.index, 0: m[0] });
+  }
+
+  // 只有0或1个姓名行 → 无需去重
+  if (matches.length <= 1) return markdown;
+
+  // 取第一个姓名行的位置
+  const firstNamePos = matches[0].index;
+
+  // 取第二段的内容（从第二个姓名行开始）
+  const secondNamePos = matches[1].index;
+  const firstBlock = markdown.slice(firstNamePos, secondNamePos).trim();
+  const secondBlock = markdown.slice(secondNamePos).trim();
+
+  // 如果第一段内容在第二段中完整出现（说明存在重复），只保留第一段
+  // 比较前200字符 + 后100字符是否一致
+  const headMatch = firstBlock.slice(0, 200);
+  const tailMatch = firstBlock.slice(-100);
+  if (
+    firstBlock.length > 100 &&
+    secondBlock.includes(headMatch) &&
+    secondBlock.includes(tailMatch)
+  ) {
+    // 提取第一段之前的内容（如有）+ 第一段
+    const prefix = markdown.slice(0, firstNamePos);
+    return (prefix + firstBlock).trim();
+  }
+
+  return markdown;
 }

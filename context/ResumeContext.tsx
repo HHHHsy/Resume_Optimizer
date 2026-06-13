@@ -100,8 +100,6 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
 
   const onOptimizedRef = useRef<OnOptimizedCallback>(null);
   const requestIdRef = useRef(0);
-  const typewriterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isTypewriterActiveRef = useRef(false);
 
   const clearError = useCallback(() => setError(""), []);
 
@@ -147,12 +145,9 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
 
   // ── 手动编辑时清掉 optimizedResume，让预览回退到 resumeText ──
   useEffect(() => {
-    // 打字机运行中不处理（打字机会逐步更新 optimizedResume）
-    if (isTypewriterActiveRef.current) return;
-    // 内容已同步则无需清理
     if (!optimizedResume || optimizedResume === resumeText) return;
     setOptimizedResume("");
-  }, [resumeText, optimizedResume]);
+  }, [resumeText]);
 
   // ── beforeunload：AI 内容未确认时弹窗警告 ──
   useEffect(() => {
@@ -173,11 +168,6 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
       const ok = window.confirm("当前有未确认保存的 AI 生成内容，确定要清空吗？");
       if (!ok) return;
     }
-    // 清除打字机动画
-    if (typewriterTimerRef.current) {
-      clearTimeout(typewriterTimerRef.current);
-      typewriterTimerRef.current = null;
-    }
     // 清除所有定时器
     if (resumeSaveTimerRef.current) { clearTimeout(resumeSaveTimerRef.current); resumeSaveTimerRef.current = undefined; }
     if (chatSaveTimerRef.current) { clearTimeout(chatSaveTimerRef.current); chatSaveTimerRef.current = undefined; }
@@ -195,43 +185,6 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     localStorage.removeItem(LS_CHAT);
     // 不清空版本列表（历史版本保留）
   }, [hasUnconfirmedAI]);
-
-  /**
-   * 打字机效果：逐字逐句渐进显示文本到预览区
-   * 使用时间驱动算法，约 150 字/秒，确保动画流畅且不丢帧
-   */
-  const startTypewriter = useCallback((fullText: string) => {
-    // 清除前一次动画的定时器
-    if (typewriterTimerRef.current) {
-      clearTimeout(typewriterTimerRef.current);
-    }
-
-    const totalLen = fullText.length;
-    if (totalLen === 0) {
-      setOptimizedResume("");
-      return;
-    }
-
-    isTypewriterActiveRef.current = true;
-    const charsPerSecond = 150;
-    const startTime = performance.now();
-
-    const tick = () => {
-      const elapsed = performance.now() - startTime;
-      const pos = Math.min(Math.floor((elapsed / 1000) * charsPerSecond), totalLen);
-
-      if (pos >= totalLen) {
-        setOptimizedResume(fullText);
-        typewriterTimerRef.current = null;
-        isTypewriterActiveRef.current = false;
-      } else {
-        setOptimizedResume(fullText.slice(0, pos));
-        typewriterTimerRef.current = setTimeout(tick, 25);
-      }
-    };
-
-    typewriterTimerRef.current = setTimeout(tick, 0);
-  }, []);
 
   /**
    * 调用 /api/optimize 接口发送优化请求
@@ -269,9 +222,9 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
         throw new Error(data.error || "优化请求失败");
       }
 
-      // 编辑器立即获得完整文本，预览区使用打字机效果渐进显示
+      // 编辑器立即获得完整文本
       setResumeText(data.optimized);
-      startTypewriter(data.optimized);
+      setOptimizedResume(data.optimized);
       // 自动存版本 + 标记 AI 未确认
       const updated = addVersion(data.optimized, finalJobDesc, "ai_optimize");
       setVersions(updated);
@@ -283,7 +236,7 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setIsOptimizing(false);
     }
-  }, [resumeText, jobDescription, startTypewriter]);
+  }, [resumeText, jobDescription]);
 
   /**
    * 发送对话消息给 AI 助手
@@ -329,9 +282,9 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
         }
         const updated = applyOperations(baseMarkdown, data.operations as Operation[]);
 
-        // 编辑器立即获得完整文本，预览区使用打字机效果渐进显示
+        // 编辑器立即获得完整文本
         setResumeText(updated);
-        startTypewriter(updated);
+        setOptimizedResume(updated);
         // 自动存版本 + 标记 AI 未确认
         const newVersions = addVersion(updated, jobDescription, "ai_chat");
         setVersions(newVersions);
@@ -352,7 +305,7 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setIsChatting(false);
     }
-  }, [chatHistory, isChatting, optimizedResume, resumeText, startTypewriter, jobDescription]);
+  }, [chatHistory, isChatting, optimizedResume, resumeText, jobDescription]);
 
   /** 用户点击保存：确认当前 AI 生成内容 */
   const confirmSave = useCallback(() => {
@@ -364,11 +317,6 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     const all = getVersions();
     const target = all.find((v) => v.id === id);
     if (!target) return;
-    // 停止打字机
-    if (typewriterTimerRef.current) {
-      clearTimeout(typewriterTimerRef.current);
-      typewriterTimerRef.current = null;
-    }
     setResumeText(target.content);
     setOptimizedResume(target.content);
     setJobDescription(target.jobDescription);
@@ -402,12 +350,6 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // 停止打字机
-    if (typewriterTimerRef.current) {
-      clearTimeout(typewriterTimerRef.current);
-      typewriterTimerRef.current = null;
-      isTypewriterActiveRef.current = false;
-    }
     // 清除定时器
     if (resumeSaveTimerRef.current) { clearTimeout(resumeSaveTimerRef.current); resumeSaveTimerRef.current = undefined; }
     if (chatSaveTimerRef.current) { clearTimeout(chatSaveTimerRef.current); chatSaveTimerRef.current = undefined; }
@@ -437,12 +379,6 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
       setVersions(updated);
     }
 
-    // 停止打字机
-    if (typewriterTimerRef.current) {
-      clearTimeout(typewriterTimerRef.current);
-      typewriterTimerRef.current = null;
-      isTypewriterActiveRef.current = false;
-    }
     // 清除定时器
     if (resumeSaveTimerRef.current) { clearTimeout(resumeSaveTimerRef.current); resumeSaveTimerRef.current = undefined; }
     if (chatSaveTimerRef.current) { clearTimeout(chatSaveTimerRef.current); chatSaveTimerRef.current = undefined; }

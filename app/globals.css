@@ -2,8 +2,84 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ══════════════════════════════════════════
+   主题色 —— 通过 data-theme 切换
+   ══════════════════════════════════════════ */
+:root,
+[data-theme="dark"] {
+  --app-bg: #09090b;           /* zinc-950 */
+  --surface: #18181b;          /* zinc-900 */
+  --surface-alt: #27272a;      /* zinc-800 */
+  --border: #27272a;           /* zinc-800 */
+  --border-light: #3f3f46;     /* zinc-700 */
+  --text: #e4e4e7;             /* zinc-200 */
+  --text-secondary: #a1a1aa;   /* zinc-400 */
+  --text-muted: #71717a;       /* zinc-500 */
+  --text-dim: #52525b;         /* zinc-600 */
+  --accent: #6366f1;           /* indigo-500 */
+  --accent-hover: #818cf8;     /* indigo-400 */
+  --accent-bg: rgba(99,102,241,0.15);
+  --success: #10b981;          /* emerald-500 */
+  --warning: #f59e0b;          /* amber-500 */
+  --danger: #ef4444;           /* red-500 */
+  --danger-bg: rgba(239,68,68,0.15);
+}
+
+[data-theme="light"] {
+  --app-bg: #fafafa;           /* zinc-50 */
+  --surface: #ffffff;          /* white */
+  --surface-alt: #f4f4f5;      /* zinc-100 */
+  --border: #e4e4e7;           /* zinc-200 */
+  --border-light: #d4d4d8;     /* zinc-300 */
+  --text: #18181b;             /* zinc-900 */
+  --text-secondary: #52525b;   /* zinc-600 */
+  --text-muted: #71717a;       /* zinc-500 */
+  --text-dim: #a1a1aa;         /* zinc-400 */
+  --accent: #4f46e5;           /* indigo-600 */
+  --accent-hover: #6366f1;     /* indigo-500 */
+  --accent-bg: rgba(99,102,241,0.1);
+  --success: #059669;          /* emerald-600 */
+  --warning: #d97706;          /* amber-600 */
+  --danger: #dc2626;           /* red-600 */
+  --danger-bg: rgba(239,68,68,0.1);
+}
+
 @layer base {
   body {
-    @apply bg-gray-50 text-gray-900 antialiased;
+    @apply antialiased;
+    background-color: var(--app-bg);
+    color: var(--text);
+  }
+
+  /* 编辑器滚动条 */
+  ::-webkit-scrollbar {
+    width: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #3f3f46;
+    border-radius: 3px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #52525b;
+  }
+}
+
+@layer utilities {
+  @keyframes fadeSlideIn {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .animate-fade-slide-in {
+    animation: fadeSlideIn 0.35s ease-out;
   }
 }

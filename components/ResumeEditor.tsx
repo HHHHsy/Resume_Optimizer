@@ -1,107 +1,93 @@
 "use client";
 
-import { useState, useRef, useMemo } from "react";
-import { Upload, FileText, Loader2, Check, Pencil } from "lucide-react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import { useResume } from "@/context/ResumeContext";
-import { parseFile } from "@/utils/fileParser";
-import { addVersion } from "@/utils/versionManager";
 
 /**
- * Markdown 编辑器组件（仅文本域 + 文件上传）
- * AI 优化按钮和岗位要求输入已迁移到 FormEditor 顶部工具栏
+ * Markdown 编辑器 — 代码编辑器风格
+ * 暗色主题 + 等宽字体 + 行号列 + 滚动同步预览
  */
-export default function ResumeEditor() {
-  const { resumeText, setResumeText, versions, setVersions } = useResume();
+export default function ResumeEditor({
+  onScrollRatio,
+}: {
+  onScrollRatio?: (ratio: number) => void;
+}) {
+  const {
+    resumeText,
+    setResumeText,
+    error,
+    clearError,
+  } = useResume();
 
-  const [isParsing, setIsParsing] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lineNumbersRef = useRef<HTMLDivElement>(null);
 
-  /** 自动保存状态：比较当前内容与最新版本 */
-  const saveStatus = useMemo<"saved" | "unsaved" | "empty">(() => {
-    if (!resumeText.trim()) return "empty";
-    const latest = versions[0];
-    if (!latest || latest.content !== resumeText) return "unsaved";
-    return "saved";
-  }, [resumeText, versions]);
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setIsParsing(true);
-    try {
-      const text = await parseFile(file);
-      setResumeText(text);
-      // 文件上传自动存版本
-      const updated = addVersion(text, "", "upload");
-      setVersions(updated);
-    } catch (err) {
-      alert("文件解析失败，请检查文件格式或手动粘贴内容。");
-    } finally {
-      setIsParsing(false);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = "";
-      }
+  /** 同步行号列 + 通知滚动比例 */
+  const syncScroll = useCallback(() => {
+    if (textareaRef.current && lineNumbersRef.current) {
+      lineNumbersRef.current.scrollTop = textareaRef.current.scrollTop;
     }
-  };
+    if (onScrollRatio && textareaRef.current) {
+      const { scrollTop, scrollHeight, clientHeight } = textareaRef.current;
+      const maxScroll = scrollHeight - clientHeight;
+      const ratio = maxScroll > 0 ? scrollTop / maxScroll : 0;
+      onScrollRatio(ratio);
+    }
+  }, [onScrollRatio]);
+
+  const lineCount = resumeText.split("\n").length;
+
+  // AI 生成后触发过渡动画
+  const [animKey, setAnimKey] = useState(0);
+  const prevResumeLen = useRef(resumeText.length);
+  useEffect(() => {
+    const diff = Math.abs(resumeText.length - prevResumeLen.current);
+    // 内容大幅变化时（>200字符差异）触发动画
+    if (diff > 200) {
+      setAnimKey((k) => k + 1);
+    }
+    prevResumeLen.current = resumeText.length;
+  }, [resumeText.length]);
 
   return (
-    <div className="flex h-full flex-col rounded-2xl bg-white p-6 shadow-lg">
-      {/* Header */}
-      <div className="mb-4 flex items-center gap-2">
-        <FileText className="h-5 w-5 text-indigo-500" />
-        <h2 className="text-base font-semibold text-gray-800">Markdown 编辑</h2>
-        {/* 自动保存状态指示 */}
-        {saveStatus === "saved" && (
-          <span className="flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-xs text-green-700">
-            <Check className="h-3 w-3" />
-            已保存
-          </span>
-        )}
-        {saveStatus === "unsaved" && (
-          <span className="flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs text-amber-700">
-            <Pencil className="h-3 w-3" />
-            未保存
-          </span>
-        )}
-      </div>
+    <div className="flex h-full flex-col bg-app-surface">
+      {/* 错误提示 */}
+      {error && (
+        <div className="flex flex-shrink-0 items-center justify-between bg-theme-danger-bg border-b border-theme-danger/20 px-3 py-1.5 text-xs text-theme-danger">
+          <span>{error}</span>
+          <button onClick={clearError} className="ml-2 text-theme-danger/70 hover:text-theme-danger">×</button>
+        </div>
+      )}
 
-      {/* Resume Textarea */}
-      <div className="mb-4 flex-1">
+      {/* 编辑区主体 */}
+      <div className="relative flex flex-1 overflow-hidden">
+        {/* 行号列 */}
+        <div
+          ref={lineNumbersRef}
+          className="flex-shrink-0 w-10 select-none overflow-hidden border-r border-theme-border bg-app-surface/50 py-3"
+        >
+          {Array.from({ length: Math.max(lineCount, 1) }, (_, i) => (
+            <div
+              key={i}
+              className="pr-2 text-right text-[11px] leading-[21px] text-theme-dim font-mono"
+            >
+              {i + 1}
+            </div>
+          ))}
+        </div>
+
+        {/* 文本域 */}
         <textarea
-          className="h-full min-h-[400px] w-full resize-none rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-700 placeholder-gray-400 outline-none ring-indigo-400/50 transition focus:ring-2"
-          placeholder="请粘贴您的简历内容，或上传 .docx / .pdf 文件…"
+          ref={textareaRef}
+          key={animKey}
+          className="flex-1 resize-none bg-transparent px-3 py-3 font-mono text-[13px] leading-[21px] text-theme-text placeholder-theme-dim outline-none animate-fade-slide-in"
+          placeholder="在此书写 Markdown 简历内容…"
           value={resumeText}
           onChange={(e) => setResumeText(e.target.value)}
+          onScroll={syncScroll}
+          spellCheck={false}
         />
       </div>
-
-      {/* File Upload Button */}
-      <button
-        type="button"
-        disabled={isParsing}
-        onClick={() => fileInputRef.current?.click()}
-        className="flex w-full items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        {isParsing ? (
-          <>
-            <Loader2 className="h-4 w-4 animate-spin" />
-            解析中…
-          </>
-        ) : (
-          <>
-            <Upload className="h-4 w-4" />
-            上传简历 (.docx / .pdf)
-          </>
-        )}
-      </button>
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".docx,.pdf"
-        onChange={handleFileUpload}
-        className="hidden"
-      />
     </div>
   );
 }

@@ -2,18 +2,20 @@
 
 import { useState } from "react";
 import { useResume } from "@/context/ResumeContext";
+import { useTheme } from "@/context/ThemeContext";
 import { addVersion } from "@/utils/versionManager";
 import {
   Menu,
   X,
   LayoutTemplate,
-  Settings,
   ChevronRight,
-  Cpu,
   History,
   Trash2,
   RotateCcw,
+  Sun,
+  Moon,
 } from "lucide-react";
+import pkg from "@/package.json";
 
 const TEMPLATE_GENERAL = `# 姓名
 
@@ -70,7 +72,7 @@ XX大学 本科 软件工程 2022.09 - 2026.06
 资格证书：英语四级（CET-4）
 奖项荣誉：校级奖学金（2024）`;
 
-type Section = "templates" | "settings" | "versions" | null;
+type Section = "templates" | "versions" | null;
 
 interface TemplateCard {
   name: string;
@@ -94,6 +96,7 @@ const templates: TemplateCard[] = [
 export default function DrawerMenu() {
   const [isOpen, setIsOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<Section>(null);
+  const { theme, toggleTheme } = useTheme();
 
   const {
     setResumeText,
@@ -113,7 +116,6 @@ export default function DrawerMenu() {
   const handleTemplateSelect = (content: string) => {
     setResumeText(content);
     setOptimizedResume(content);
-    // 模板导入自动存版本
     const updated = addVersion(content, "", "template");
     setVersions(updated);
   };
@@ -128,168 +130,151 @@ export default function DrawerMenu() {
 
   return (
     <div
-      className={`flex h-full flex-shrink-0 transition-all duration-300 ease-in-out will-change-transform ${
-        isOpen ? "w-[260px]" : "w-16"
+      className={`flex h-full flex-shrink-0 transition-all duration-300 ease-in-out ${
+        isOpen ? "w-[310px]" : "w-12"
       }`}
     >
-      {/* ── 图标栏（始终可见）── */}
-      <div className="flex w-16 flex-shrink-0 flex-col items-center gap-2 bg-gray-900 py-4">
+      {/* 图标栏 */}
+      <div className="flex w-12 flex-shrink-0 flex-col items-center gap-1.5 bg-app-bg pt-6 pb-3">
         <button
           onClick={toggleDrawer}
-          className="rounded-lg p-2 text-gray-400 transition-colors hover:bg-gray-800 hover:text-white"
+          className="rounded-lg p-2 text-theme-muted transition-colors hover:bg-app-surface-alt hover:text-theme-text"
           aria-label={isOpen ? "关闭菜单" : "打开菜单"}
         >
-          {isOpen ? <X size={20} /> : <Menu size={20} />}
+          {isOpen ? <X size={18} /> : <Menu size={18} />}
         </button>
 
-        <div className="my-1 h-px w-8 bg-gray-700" />
+        <div className="my-1 h-px w-6 bg-theme-border" />
 
         <button
           onClick={() => handleSectionClick("templates")}
           className={`rounded-lg p-2 transition-colors ${
             activeSection === "templates"
-              ? "bg-gray-800 text-indigo-400"
-              : "text-gray-400 hover:bg-gray-800 hover:text-white"
+              ? "bg-app-surface-alt text-theme-accent"
+              : "text-theme-muted hover:bg-app-surface-alt hover:text-theme-text"
           }`}
           title="模板库"
         >
-          <LayoutTemplate size={20} />
+          <LayoutTemplate size={18} />
         </button>
 
         <button
           onClick={() => handleSectionClick("versions")}
           className={`rounded-lg p-2 transition-colors ${
             activeSection === "versions"
-              ? "bg-gray-800 text-indigo-400"
-              : "text-gray-400 hover:bg-gray-800 hover:text-white"
+              ? "bg-app-surface-alt text-theme-accent"
+              : "text-theme-muted hover:bg-app-surface-alt hover:text-theme-text"
           }`}
           title="版本历史"
         >
-          <History size={20} />
+          <History size={18} />
         </button>
 
+        {/* 主题切换（底部） */}
         <button
-          onClick={() => handleSectionClick("settings")}
-          className={`rounded-lg p-2 transition-colors ${
-            activeSection === "settings"
-              ? "bg-gray-800 text-indigo-400"
-              : "text-gray-400 hover:bg-gray-800 hover:text-white"
-          }`}
-          title="设置"
+          onClick={toggleTheme}
+          className="mt-auto rounded-lg p-2 text-theme-muted transition-colors hover:bg-app-surface-alt hover:text-theme-text"
+          title={theme === "dark" ? "切换浅色主题" : "切换深色主题"}
         >
-          <Settings size={20} />
+          {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
         </button>
       </div>
 
-      {/* ── 展开面板（260 - 64 = 196px）── */}
+      {/* 展开面板 */}
       <div
-        className={`flex h-full flex-col overflow-y-auto overflow-x-hidden border-r border-gray-200 bg-gray-50 transition-all duration-300 ${
-          isOpen ? "w-[196px] opacity-100" : "w-0 overflow-hidden opacity-0"
+        className={`flex h-full flex-col border-r border-theme-border bg-app-bg transition-all duration-300 ${
+          isOpen ? "w-[272px] opacity-100" : "w-0 overflow-hidden opacity-0"
         }`}
       >
-        <div className="flex w-[196px] flex-shrink-0 flex-col gap-1 p-3">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-0.5 p-2 w-[272px]">
           {/* 模板库 */}
           <button
             onClick={() => handleSectionClick("templates")}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-200"
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-theme-text-secondary transition-colors hover:bg-app-surface-alt hover:text-theme-text"
           >
-            <span className="flex min-w-0 items-center gap-2">
-              <LayoutTemplate size={16} className="flex-shrink-0" />
-              <span className="truncate">模板库</span>
+            <span className="flex items-center gap-2">
+              <LayoutTemplate size={14} />
+              模板库
             </span>
             <ChevronRight
-              size={14}
+              size={12}
               className={`flex-shrink-0 transition-transform duration-200 ${
                 activeSection === "templates" ? "rotate-90" : ""
               }`}
             />
           </button>
 
-          {/* 模板子面板 */}
-          <div
-            className={`overflow-hidden transition-all duration-300 ${
-              activeSection === "templates" ? "max-h-96 opacity-100" : "max-h-0 opacity-0"
-            }`}
-          >
-            <div className="flex flex-col gap-2 px-1 pb-2 pt-1">
+          {activeSection === "templates" && (
+            <div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
               {templates.map((tpl) => (
                 <button
                   key={tpl.name}
                   onClick={() => handleTemplateSelect(tpl.content)}
-                  className="rounded-lg border border-gray-200 bg-white p-3 text-left transition-all hover:border-indigo-300 hover:shadow-sm"
+                  className="rounded-lg border border-theme-border bg-app-surface p-2.5 text-left transition hover:border-theme-border-light"
                 >
-                  <div className="truncate text-sm font-medium text-gray-800">
-                    {tpl.name}
-                  </div>
-                  <div className="mt-1 line-clamp-2 text-xs leading-relaxed text-gray-500">
+                  <div className="truncate text-xs font-medium text-theme-text">{tpl.name}</div>
+                  <div className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-theme-dim">
                     {tpl.description}
                   </div>
                 </button>
               ))}
             </div>
-          </div>
+          )}
 
           {/* 版本历史 */}
           <button
             onClick={() => handleSectionClick("versions")}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-200"
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-theme-text-secondary transition-colors hover:bg-app-surface-alt hover:text-theme-text"
           >
-            <span className="flex min-w-0 items-center gap-2">
-              <History size={16} className="flex-shrink-0" />
-              <span className="truncate">版本历史</span>
+            <span className="flex items-center gap-2">
+              <History size={14} />
+              版本历史
             </span>
             <ChevronRight
-              size={14}
+              size={12}
               className={`flex-shrink-0 transition-transform duration-200 ${
                 activeSection === "versions" ? "rotate-90" : ""
               }`}
             />
           </button>
 
-          {/* 版本子面板 */}
-          <div
-            className={`overflow-hidden transition-all duration-300 ${
-              activeSection === "versions" ? "max-h-[600px] opacity-100" : "max-h-0 opacity-0"
-            }`}
-          >
-            <div className="flex flex-col gap-2 px-1 pb-2 pt-1">
+          {activeSection === "versions" && (
+            <div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
               {versions.length === 0 ? (
-                <p className="px-2 py-3 text-center text-xs text-gray-400">
-                  暂无版本记录
-                </p>
+                <p className="px-2 py-2 text-center text-[11px] text-theme-dim">暂无版本记录</p>
               ) : (
                 versions.map((v) => (
                   <div
                     key={v.id}
-                    className="group rounded-lg border border-gray-200 bg-white p-2.5 transition-all hover:border-indigo-300 hover:shadow-sm"
+                    className="group rounded-lg border border-theme-border bg-app-surface p-2 transition hover:border-theme-border-light"
                   >
-                    <div className="flex items-start gap-2">
+                    <div className="flex items-start gap-1.5">
                       <div className="min-w-0 flex-1">
                         <div
-                          className="cursor-pointer truncate text-xs font-medium text-gray-800 hover:text-indigo-600"
+                          className="cursor-pointer truncate text-[11px] font-medium text-theme-text hover:text-theme-accent"
                           onClick={() => handleRestoreVersion(v.id)}
                           title="点击恢复此版本"
                         >
                           {v.label}
                         </div>
-                        <div className="mt-0.5 text-[10px] text-gray-400">
-                          {v.content.length} 字 · {v.source === "ai_optimize" ? "AI优化" : v.source === "ai_chat" ? "AI对话" : v.source === "manual" ? "手动编辑" : v.source === "upload" ? "文件上传" : "模板"}
+                        <div className="mt-0.5 text-[10px] text-theme-dim">
+                          {v.content.length} 字 · {v.source === "ai_optimize" ? "AI优化" : v.source === "ai_chat" ? "AI对话" : v.source === "manual" ? "手动" : v.source === "upload" ? "上传" : "模板"}
                         </div>
                       </div>
                       <div className="flex flex-shrink-0 gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
                         <button
                           onClick={() => handleRestoreVersion(v.id)}
-                          className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-indigo-600"
-                          title="恢复此版本"
+                          className="rounded p-0.5 text-theme-dim hover:bg-app-surface-alt hover:text-theme-accent"
+                          title="恢复"
                         >
-                          <RotateCcw size={13} />
+                          <RotateCcw size={11} />
                         </button>
                         <button
                           onClick={() => handleDeleteVersion(v.id)}
-                          className="rounded p-1 text-gray-400 hover:bg-red-50 hover:text-red-500"
-                          title="删除此版本"
+                          className="rounded p-0.5 text-theme-dim hover:bg-theme-danger-bg hover:text-theme-danger"
+                          title="删除"
                         >
-                          <Trash2 size={13} />
+                          <Trash2 size={11} />
                         </button>
                       </div>
                     </div>
@@ -297,51 +282,11 @@ export default function DrawerMenu() {
                 ))
               )}
             </div>
-          </div>
+          )}
 
-          {/* 设置 */}
-          <button
-            onClick={() => handleSectionClick("settings")}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-200"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <Settings size={16} className="flex-shrink-0" />
-              <span className="truncate">设置</span>
-            </span>
-            <ChevronRight
-              size={14}
-              className={`flex-shrink-0 transition-transform duration-200 ${
-                activeSection === "settings" ? "rotate-90" : ""
-              }`}
-            />
-          </button>
-
-          {/* 设置子面板 */}
-          <div
-            className={`overflow-hidden transition-all duration-300 ${
-              activeSection === "settings" ? "max-h-48 opacity-100" : "max-h-0 opacity-0"
-            }`}
-          >
-            <div className="flex flex-col gap-3 px-1 pb-2 pt-2">
-              <div className="rounded-lg border border-gray-200 bg-white p-3">
-                <div className="flex items-center gap-1.5 text-xs text-gray-500">
-                  <Cpu size={12} />
-                  <span>当前模型</span>
-                </div>
-                <div className="mt-1 truncate text-sm font-medium text-gray-800">
-                  DeepSeek Chat
-                </div>
-              </div>
-
-              <div className="rounded-lg border border-gray-200 bg-white p-3">
-                <div className="text-xs text-gray-500">API 状态</div>
-                <div className="mt-1 flex items-center gap-1.5">
-                  <span className="h-2 w-2 flex-shrink-0 rounded-full bg-green-500" />
-                  <span className="text-sm font-medium text-gray-800">已配置</span>
-                </div>
-              </div>
-            </div>
-          </div>
+        </div>
+        <div className="mt-auto border-t border-theme-border px-3 py-2">
+          <span className="text-[10px] text-theme-dim">v{pkg.version}</span>
         </div>
       </div>
     </div>

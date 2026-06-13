@@ -1,128 +1,165 @@
 "use client";
 
-import { useRef, useState, useMemo } from "react";
+import { useRef, useState, useMemo, useEffect } from "react";
 import { useResume } from "@/context/ResumeContext";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import { normalizeMarkdown } from "@/utils/markdownNormalizer";
-import { exportToPdf } from "@/utils/pdfExport";
-import { FileDown, FileText, Eye, Loader2, Save, AlertTriangle } from "lucide-react";
+import { generatePdf } from "@/utils/pdfGenerator";
+import { parseFile } from "@/utils/fileParser";
+import { addVersion } from "@/utils/versionManager";
+import { FileDown, Loader2, Save, AlertTriangle, Eye, Upload } from "lucide-react";
 
-export default function ResumePreview() {
-  const { optimizedResume, resumeText, hasUnconfirmedAI, confirmSave } = useResume();
-  /** 预览内容：优先展示 AI 优化结果，若无则回退到 Markdown 编辑区内容 */
+export default function ResumePreview({
+  scrollRef,
+}: {
+  scrollRef?: React.RefCallback<HTMLDivElement>;
+}) {
+  const { optimizedResume, resumeText, hasUnconfirmedAI, confirmSave, setResumeText, setVersions } = useResume();
   const rawContent = optimizedResume || resumeText;
-  /** 标准化 Markdown：转换 • → -，配合 remark-breaks 正确渲染换行 */
   const previewContent = useMemo(() => normalizeMarkdown(rawContent), [rawContent]);
   const previewRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [isParsing, setIsParsing] = useState(false);
+
+  // AI 生成后触发过渡动画
+  const [animKey, setAnimKey] = useState(0);
+  const prevContentLen = useRef(rawContent.length);
+  useEffect(() => {
+    const diff = Math.abs(rawContent.length - prevContentLen.current);
+    if (diff > 200) {
+      setAnimKey((k) => k + 1);
+    }
+    prevContentLen.current = rawContent.length;
+  }, [rawContent.length]);
 
   const handleExportPdf = async () => {
     if (!previewContent) {
-      alert("请先输入简历内容或生成预览");
+      alert("请先输入简历内容");
       return;
     }
-
-    const element = previewRef.current;
-    if (!element) return;
-
     setIsExporting(true);
     try {
-      await exportToPdf(element, "优化简历.pdf");
-    } catch (error) {
-      alert("导出 PDF 失败，请重试");
+      await generatePdf(rawContent);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "导出失败";
+      alert(`PDF 导出失败：${msg}`);
     } finally {
       setIsExporting(false);
     }
   };
 
-  return (
-    <div className="flex h-full flex-col overflow-y-auto bg-gray-50 p-4">
-      {/* A4 纸容器：210mm 宽，居中，白底，阴影 */}
-      <div className="mx-auto w-full max-w-[210mm]">
-        <div className="rounded-lg bg-white shadow-xl">
-          {/* Title */}
-          <div className="flex items-center gap-2 border-b px-6 py-4">
-            <Eye className="h-5 w-5 text-blue-600" />
-            <h2 className="text-lg font-semibold text-gray-800">简历预览</h2>
-          </div>
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsParsing(true);
+    try {
+      const text = await parseFile(file);
+      setResumeText(text);
+      const updated = addVersion(text, "", "upload");
+      setVersions(updated);
+    } catch {
+      alert("文件解析失败，请检查文件格式或手动粘贴内容。");
+    } finally {
+      setIsParsing(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
 
-          {/* AI 未确认保存提示 */}
+  return (
+    <div className="flex h-full flex-col bg-app-surface">
+      {/* 预览头部 */}
+      <div className="flex flex-shrink-0 items-center justify-between border-b border-theme-border px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <Eye size={15} className="text-theme-text-secondary" />
+          <span className="text-xs font-medium text-theme-text-secondary tracking-wide">简历预览</span>
           {hasUnconfirmedAI && (
-            <div className="mx-6 mt-4 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
-              <AlertTriangle className="h-5 w-5 flex-shrink-0 text-amber-600" />
-              <div className="flex-1">
-                <p className="text-sm font-medium text-amber-800">AI 已生成新内容，尚未确认保存</p>
-                <p className="mt-0.5 text-xs text-amber-600">刷新或关闭页面将会丢失当前 AI 生成结果</p>
+            <span className="rounded-full bg-theme-warning/20 px-2 py-0.5 text-[10px] font-medium text-theme-warning">
+              待确认
+            </span>
+          )}
+        </div>
+        <button
+          onClick={handleExportPdf}
+          disabled={isExporting || !previewContent}
+          className="flex items-center gap-1.5 rounded-md border border-theme-border-light bg-app-surface-alt px-3 py-1 text-xs font-medium text-theme-text transition hover:bg-app-surface-alt/70 hover:text-theme-text disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          {isExporting ? (
+            <Loader2 size={12} className="animate-spin" />
+          ) : (
+            <FileDown size={12} />
+          )}
+          {isExporting ? "导出中…" : "导出 PDF"}
+        </button>
+      </div>
+
+      {/* AI 未确认保存提示条 */}
+      {hasUnconfirmedAI && (
+        <div className="flex flex-shrink-0 items-center gap-2 border-b border-theme-warning/20 bg-theme-warning/10 px-4 py-2">
+          <AlertTriangle size={14} className="flex-shrink-0 text-theme-warning" />
+          <span className="flex-1 text-xs text-theme-warning/90">AI 已生成新内容，尚未确认保存。刷新或关闭页面将会丢失。</span>
+          <button
+            onClick={confirmSave}
+            className="flex items-center gap-1 rounded-md bg-theme-warning px-2.5 py-1 text-xs font-medium text-white transition hover:opacity-90"
+          >
+            <Save size={11} />
+            确认
+          </button>
+        </div>
+      )}
+
+      {/* 纸张预览区 */}
+      <div ref={scrollRef} className="flex-1 overflow-y-auto bg-app-surface-alt/50 p-6">
+        <div className="mx-auto max-w-[210mm]">
+          {!previewContent ? (
+            <div className="flex min-h-[500px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-theme-border bg-app-surface-alt/30">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-app-surface-alt">
+                <Eye size={20} className="text-theme-dim" />
+              </div>
+              <p className="mt-3 text-sm text-theme-muted">在左侧编辑器中输入内容，此处将实时展示</p>
+              <div className="mt-4 flex items-center gap-3 text-xs text-theme-dim">
+                <span>或</span>
               </div>
               <button
-                onClick={confirmSave}
-                className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-amber-700"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isParsing}
+                className="mt-2 flex items-center gap-2 rounded-lg border-2 border-dashed border-theme-accent/40 bg-theme-accent-bg px-5 py-2.5 text-sm font-medium text-theme-accent transition hover:border-theme-accent/60 hover:bg-theme-accent-bg/70 disabled:opacity-50"
               >
-                <Save className="h-3.5 w-3.5" />
-                确认保存
+                {isParsing ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Upload size={14} />
+                )}
+                {isParsing ? "解析文件中…" : "上传简历文件"}
               </button>
+              <p className="mt-1.5 text-[11px] text-theme-dim">支持 .docx / .pdf 格式</p>
+              <input ref={fileInputRef} type="file" accept=".docx,.pdf" onChange={handleFileUpload} className="hidden" />
             </div>
-          )}
-
-          {/* Content */}
-          <div
-            ref={previewRef}
-            className="min-h-[400px] px-6 py-5"
-          >
-            {!previewContent ? (
-              <div className="flex min-h-[300px] flex-col items-center justify-center gap-3 text-gray-400">
-                <FileText className="h-12 w-12" />
-                <p className="text-sm">简历内容将在此处实时展示</p>
-              </div>
-            ) : (
+          ) : (
+            <div key={animKey} className="animate-fade-slide-in" style={{ transformOrigin: "top center" }}>
+            <div
+              ref={previewRef}
+              className="rounded-sm bg-white p-6 shadow-[0_2px_12px_rgba(0,0,0,0.08),0_0_0_1px_rgba(0,0,0,0.04)]"
+            >
               <div
                 className="
-                  [&_h1]:mb-4 [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:text-gray-900
-                  [&_h2]:mb-3 [&_h2]:text-xl [&_h2]:font-bold [&_h2]:text-gray-900
-                  [&_h3]:mb-2 [&_h3]:text-lg [&_h3]:font-semibold [&_h3]:text-gray-800
-                  [&_h4]:mb-2 [&_h4]:text-base [&_h4]:font-semibold [&_h4]:text-gray-800
-                  [&_p]:mb-2 [&_p]:leading-relaxed [&_p]:text-gray-700
-                  [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:text-gray-700
-                  [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:text-gray-700
+                  [&_h1]:mb-5 [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:tracking-tight [&_h1]:text-zinc-900
+                  [&_h2]:mb-3 [&_h2]:mt-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-zinc-800 [&_h2]:pb-1.5 [&_h2]:border-b [&_h2]:border-zinc-200 [&_h2]:scroll-mt-4
+                  [&_p]:mb-2 [&_p]:leading-relaxed [&_p]:text-zinc-700
+                  [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:text-zinc-700
+                  [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:text-zinc-700
                   [&_li]:mb-1 [&_li]:leading-relaxed
-                  [&_strong]:font-semibold [&_strong]:text-gray-900
-                  [&_em]:italic [&_em]:text-gray-600
-                  [&_blockquote]:mb-3 [&_blockquote]:border-l-4 [&_blockquote]:border-blue-400 [&_blockquote]:pl-4 [&_blockquote]:italic [&_blockquote]:text-gray-600
-                  [&_hr]:my-4 [&_hr]:border-gray-200
-                  [&_a]:text-blue-600 [&_a]:underline
-                  [&_code]:rounded [&_code]:bg-gray-100 [&_code]:px-1 [&_code]:py-0.5 [&_code]:text-sm [&_code]:text-red-600
-                  [&_pre]:mb-3 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-gray-50 [&_pre]:p-4 [&_pre]:text-sm
-                  [&_table]:mb-3 [&_table]:w-full [&_table]:border-collapse
-                  [&_th]:border [&_th]:border-gray-300 [&_th]:bg-gray-50 [&_th]:px-3 [&_th]:py-2 [&_th]:text-left [&_th]:font-semibold
-                  [&_td]:border [&_td]:border-gray-300 [&_td]:px-3 [&_td]:py-2
+                  [&_strong]:font-semibold [&_strong]:text-zinc-900
+                  [&_hr]:my-4 [&_hr]:border-zinc-200
+                  [&_em]:text-zinc-500
                 "
               >
                 <ReactMarkdown remarkPlugins={[remarkBreaks]}>{previewContent}</ReactMarkdown>
               </div>
-            )}
-          </div>
-
-          {/* Export Button */}
-          <div className="border-t px-6 py-4">
-            <button
-              onClick={handleExportPdf}
-              disabled={isExporting}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isExporting ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  导出中…
-                </>
-              ) : (
-                <>
-                  <FileDown className="h-4 w-4" />
-                  导出 PDF
-                </>
-              )}
-            </button>
-          </div>
+            </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

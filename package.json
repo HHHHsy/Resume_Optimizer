@@ -6,19 +6,19 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "fonts:download": "node scripts/download-fonts.js"
   },
   "dependencies": {
+    "@react-pdf/renderer": "^4.5.1",
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.0",
-    "html2pdf.js": "^0.10.0",
     "lucide-react": "^0.400.0",
     "mammoth": "^1.7.0",
     "next": "^14.2.0",
     "pdfjs-dist": "^4.8.69",
     "react": "^18.3.0",
     "react-dom": "^18.3.0",
-    "react-hook-form": "^7.78.0",
     "react-markdown": "^9.0.0",
     "remark-breaks": "^4.0.0",
     "tailwind-merge": "^2.3.0"
