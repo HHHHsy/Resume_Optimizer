@@ -144,15 +144,15 @@ export default function ResumePreview({
             >
               <div
                 className="
-                  [&_h1]:mb-5 [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:tracking-tight [&_h1]:text-zinc-900
-                  [&_h2]:mb-3 [&_h2]:mt-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-zinc-800 [&_h2]:pb-1.5 [&_h2]:border-b [&_h2]:border-zinc-200 [&_h2]:scroll-mt-4
-                  [&_p]:mb-2 [&_p]:leading-relaxed [&_p]:text-zinc-700
-                  [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:text-zinc-700
-                  [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:text-zinc-700
+                  [&_h1]:mb-5 [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:tracking-tight [&_h1]:text-primary-900
+                  [&_h2]:mb-3 [&_h2]:mt-6 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:text-primary-800 [&_h2]:pb-1.5 [&_h2]:border-b [&_h2]:border-primary-200 [&_h2]:scroll-mt-4
+                  [&_p]:mb-2 [&_p]:leading-relaxed [&_p]:text-primary-700
+                  [&_ul]:mb-3 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:text-primary-700
+                  [&_ol]:mb-3 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:text-primary-700
                   [&_li]:mb-1 [&_li]:leading-relaxed
-                  [&_strong]:font-semibold [&_strong]:text-zinc-900
-                  [&_hr]:my-4 [&_hr]:border-zinc-200
-                  [&_em]:text-zinc-500
+                  [&_strong]:font-semibold [&_strong]:text-primary-900
+                  [&_hr]:my-4 [&_hr]:border-primary-200
+                  [&_em]:text-primary-500
                 "
               >
                 <ReactMarkdown remarkPlugins={[remarkBreaks]}>{previewContent}</ReactMarkdown>

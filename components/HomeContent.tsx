@@ -6,6 +6,7 @@ import ResumeEditor from "@/components/ResumeEditor";
 import ResumePreview from "@/components/ResumePreview";
 import DrawerMenu from "@/components/DrawerMenu";
 import ChatPanel from "@/components/ChatPanel";
+import PaymentModal from "@/components/PaymentModal";
 
 /** 主内容区：编辑 + 预览 + AI 对话 三栏布局 */
 function MainContent() {
@@ -102,6 +103,7 @@ function HomeContentInner() {
       <section className="flex-1 overflow-hidden">
         <MainContent />
       </section>
+      <PaymentModal />
     </main>
   );
 }

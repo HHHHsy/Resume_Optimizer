@@ -10,7 +10,7 @@ import {
   clearVersions,
 } from "@/utils/versionManager";
 
-// ── localStorage 持久化 key（当前工作副本）──
+// ── localStorage 持久化 key ──
 const LS_RESUME = "ro_resume";
 const LS_JD = "ro_jd";
 const LS_CHAT = "ro_chat";
@@ -32,10 +32,8 @@ function saveJSON(key: string, value: unknown) {
   } catch { /* quota exceeded */ }
 }
 
-/** 表单模式回调 */
 export type OnOptimizedCallback = (() => void) | null;
 
-/** optimize 函数的可选参数 */
 interface OptimizeOptions {
   resume?: string;
   jobDescription?: string;
@@ -43,11 +41,19 @@ interface OptimizeOptions {
 
 /** 对话消息 */
 export interface ChatMessage {
-  role: "user" | "assistant";
+  role: "user" | "assistant" | "system" | "diff";
   content: string;
+  /** 流式状态展示 */
+  streamStatus?: string;
+  /** 待确认的操作（diff 模式） */
+  pendingOperations?: Operation[];
+  /** diff 相关 */
+  diffAccepted?: boolean;
+  diffRejected?: boolean;
+  /** 文件解析消息 */
+  fileName?: string;
 }
 
-/** 全局状态接口 */
 interface ResumeState {
   resumeText: string;
   jobDescription: string;
@@ -56,10 +62,10 @@ interface ResumeState {
   error: string;
   chatHistory: ChatMessage[];
   isChatting: boolean;
-  /** 版本列表 */
   versions: ResumeVersion[];
-  /** AI 生成后尚未确认保存 */
   hasUnconfirmedAI: boolean;
+  /** 流式传输中的状态文字 */
+  streamStatus: string;
 }
 
 interface ResumeContextValue extends ResumeState {
@@ -70,19 +76,18 @@ interface ResumeContextValue extends ResumeState {
   optimize: (options?: OptimizeOptions) => Promise<void>;
   sendMessage: (text: string) => Promise<void>;
   clearError: () => void;
-  /** 清空所有数据并移除持久化 */
   resetAll: () => void;
-  /** 确认保存当前 AI 生成内容 */
   confirmSave: () => void;
-  /** 恢复某个历史版本 */
   restoreVersion: (id: string) => void;
-  /** 删除某个历史版本 */
   removeVersion: (id: string) => void;
-  /** 清空对话历史 */
   clearChatHistory: () => void;
-  /** 删除当前版本并清空所有内容 */
   deleteCurrentAndReset: () => void;
   onOptimizedRef: React.MutableRefObject<OnOptimizedCallback>;
+  /** Diff 相关：接受/拒绝 AI 修改 */
+  acceptDiff: (msgIndex: number) => void;
+  rejectDiff: (msgIndex: number) => void;
+  /** 文件上传（从聊天面板上传） */
+  attachFileText: (text: string, fileName: string) => void;
 }
 
 const ResumeContext = createContext<ResumeContextValue | null>(null);
@@ -97,13 +102,15 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
   const [isChatting, setIsChatting] = useState(false);
   const [versions, setVersions] = useState<ResumeVersion[]>(() => getVersions());
   const [hasUnconfirmedAI, setHasUnconfirmedAI] = useState(false);
+  const [streamStatus, setStreamStatus] = useState("");
 
   const onOptimizedRef = useRef<OnOptimizedCallback>(null);
   const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   const clearError = useCallback(() => setError(""), []);
 
-  // ── 持久化（修复：各自独立的防抖 timer，避免互相覆盖）──
+  // ── 持久化 ──
   const resumeSaveTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const chatSaveTimerRef = useRef<ReturnType<typeof setTimeout>>();
 
@@ -123,33 +130,29 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     return () => { if (chatSaveTimerRef.current) clearTimeout(chatSaveTimerRef.current); };
   }, [chatHistory]);
 
-  // ── 手动编辑自动存版本（3 秒无输入后触发，且内容与最新版本不同）──
+  // ── 手动编辑自动存版本 ──
   const manualVersionTimerRef = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => {
     if (manualVersionTimerRef.current) clearTimeout(manualVersionTimerRef.current);
-    // 空内容不存
     if (!resumeText.trim()) return;
     manualVersionTimerRef.current = setTimeout(() => {
       const all = getVersions();
       const latest = all[0];
-      // 内容变化且与最新版本不同才存
       if (!latest || latest.content !== resumeText) {
         const updated = addVersion(resumeText, jobDescription, "manual");
         setVersions(updated);
-        // 用户手动编辑视为已确认
         setHasUnconfirmedAI(false);
       }
     }, 3000);
     return () => { if (manualVersionTimerRef.current) clearTimeout(manualVersionTimerRef.current); };
   }, [resumeText, jobDescription]);
 
-  // ── 手动编辑时清掉 optimizedResume，让预览回退到 resumeText ──
   useEffect(() => {
     if (!optimizedResume || optimizedResume === resumeText) return;
     setOptimizedResume("");
   }, [resumeText]);
 
-  // ── beforeunload：AI 内容未确认时弹窗警告 ──
+  // ── beforeunload 警告 ──
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
       if (hasUnconfirmedAI) {
@@ -161,14 +164,11 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("beforeunload", handler);
   }, [hasUnconfirmedAI]);
 
-  /** 清空所有状态和持久化数据，用于"新建简历"场景 */
   const resetAll = useCallback(() => {
-    // AI 未确认时弹窗警告
     if (hasUnconfirmedAI) {
       const ok = window.confirm("当前有未确认保存的 AI 生成内容，确定要清空吗？");
       if (!ok) return;
     }
-    // 清除所有定时器
     if (resumeSaveTimerRef.current) { clearTimeout(resumeSaveTimerRef.current); resumeSaveTimerRef.current = undefined; }
     if (chatSaveTimerRef.current) { clearTimeout(chatSaveTimerRef.current); chatSaveTimerRef.current = undefined; }
     if (manualVersionTimerRef.current) { clearTimeout(manualVersionTimerRef.current); manualVersionTimerRef.current = undefined; }
@@ -180,15 +180,27 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     setError("");
     setIsOptimizing(false);
     setIsChatting(false);
+    setStreamStatus("");
     localStorage.removeItem(LS_RESUME);
     localStorage.removeItem(LS_JD);
     localStorage.removeItem(LS_CHAT);
-    // 不清空版本列表（历史版本保留）
   }, [hasUnconfirmedAI]);
 
-  /**
-   * 调用 /api/optimize 接口发送优化请求
-   */
+  // ── 文件上传（聊天面板） ──
+  const attachFileText = useCallback((text: string, fileName: string) => {
+    setResumeText(text);
+    const updated = addVersion(text, "", "upload");
+    setVersions(updated);
+    // 在聊天中显示文件解析消息
+    const sysMsg: ChatMessage = {
+      role: "system",
+      content: `已解析简历文件：${fileName}`,
+      fileName,
+    };
+    setChatHistory((prev) => [...prev, sysMsg]);
+  }, []);
+
+  // ── optimize ──
   const optimize = useCallback(async (options?: OptimizeOptions) => {
     const finalResume = options?.resume ?? resumeText;
     const finalJobDesc = options?.jobDescription ?? jobDescription;
@@ -222,40 +234,48 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
         throw new Error(data.error || "优化请求失败");
       }
 
-      // 编辑器立即获得完整文本
       setResumeText(data.optimized);
       setOptimizedResume(data.optimized);
-      // 自动存版本 + 标记 AI 未确认
       const updated = addVersion(data.optimized, finalJobDesc, "ai_optimize");
       setVersions(updated);
       setHasUnconfirmedAI(true);
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "网络异常，请检查连接后重试";
+      const message = err instanceof Error ? err.message : "网络异常，请检查连接后重试";
       setError(message);
     } finally {
       setIsOptimizing(false);
     }
   }, [resumeText, jobDescription]);
 
-  /**
-   * 发送对话消息给 AI 助手
-   * 流程：追加用户消息 → 调用 /api/chat → 执行 operations → 追加 AI 回复
-   */
+  // ── 流式 sendMessage ──
   const sendMessage = useCallback(async (text: string) => {
     if (!text.trim() || isChatting) return;
 
     const userMsg: ChatMessage = { role: "user", content: text };
-    setChatHistory((prev) => [...prev, userMsg]);
+    const currentHistory = [...chatHistory, userMsg];
+    setChatHistory(currentHistory);
     setIsChatting(true);
+    setStreamStatus("正在连接 AI 服务…");
+    setError("");
+
+    // 先添加一个占位的 assistant 消息用于流式更新
+    const placeholderIndex = currentHistory.length;
+    const placeholderMsg: ChatMessage = {
+      role: "assistant",
+      content: "",
+      streamStatus: "正在连接 AI 服务…",
+    };
+
+    // 合并占位消息
+    const historyWithPlaceholder = [...currentHistory, placeholderMsg];
+    setChatHistory(historyWithPlaceholder);
 
     try {
-      // 构建 API 请求的历史（不含刚追加的 msg，因为 state 异步）
-      // 使用闭包中的 chatHistory（当前值 + 新消息）
-      const currentHistory = [...chatHistory, userMsg];
-      const apiHistory = currentHistory.slice(0, -1); // 不含最后一条用户消息（API 接收 message 参数）
+      const apiHistory = chatHistory.slice(0); // 不含刚追加的用户消息
+      const controller = new AbortController();
+      abortRef.current = controller;
 
-      const response = await fetch("/api/chat", {
+      const response = await fetch("/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -263,56 +283,161 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
           currentResume: optimizedResume || resumeText,
           history: apiHistory.map(({ role, content }) => ({ role, content })),
         }),
+        signal: controller.signal,
       });
 
-      const data = await response.json();
-
       if (!response.ok) {
-        throw new Error(data.error || "对话请求失败");
+        const errData = await response.json().catch(() => ({}));
+        throw new Error((errData as { error?: string }).error || "对话请求失败");
       }
 
-      // 执行结构化操作 → 同时更新两个数据源，确保编辑区和预览区同步
-      const hasOperations = data.operations && data.operations.length > 0;
-      if (hasOperations) {
-        let baseMarkdown = optimizedResume || resumeText;
-        // 从零生成时，先插入种子文本让 modify_text / replace_section 能匹配
-        const isEmpty = !baseMarkdown.trim();
-        if (isEmpty) {
-          baseMarkdown = "# 姓名\n";
+      const reader = response.body?.getReader();
+      if (!reader) throw new Error("无法读取响应流");
+
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalReply = "";
+      let finalOperations: Operation[] = [];
+
+      // 读取 SSE 流
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        let eventType = "";
+        for (const line of lines) {
+          if (line.startsWith("event: ")) {
+            eventType = line.slice(7).trim();
+          } else if (line.startsWith("data: ") && eventType) {
+            const data = line.slice(6);
+            try {
+              if (eventType === "status") {
+                setStreamStatus(data);
+                // 更新占位消息
+                setChatHistory((prev) => {
+                  const updated = [...prev];
+                  if (updated[placeholderIndex]) {
+                    updated[placeholderIndex] = { ...updated[placeholderIndex], streamStatus: data };
+                  }
+                  return updated;
+                });
+              } else if (eventType === "result") {
+                const parsed = JSON.parse(data) as { reply: string; operations: Operation[] };
+                finalReply = parsed.reply || "处理完成";
+                finalOperations = parsed.operations || [];
+              } else if (eventType === "error") {
+                throw new Error(data);
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof Error && parseErr.message !== "Unexpected end of JSON input") {
+                throw parseErr;
+              }
+            }
+            eventType = "";
+          } else if (line.startsWith("data: ") && !eventType) {
+            // "done" 事件的 data 可能在无 event 前缀时过来
+            eventType = "";
+          }
         }
-        const updated = applyOperations(baseMarkdown, data.operations as Operation[]);
-
-        // 编辑器立即获得完整文本
-        setResumeText(updated);
-        setOptimizedResume(updated);
-        // 自动存版本 + 标记 AI 未确认
-        const newVersions = addVersion(updated, jobDescription, "ai_chat");
-        setVersions(newVersions);
-        setHasUnconfirmedAI(true);
       }
 
-      // 追加 AI 回复（无操作时追加提示）
-      const replyBase = data.reply || "处理完成";
-      const reply = hasOperations
-        ? replyBase
-        : `${replyBase}\n\n（未对简历内容进行修改）`;
-      const aiMsg: ChatMessage = { role: "assistant", content: reply };
-      setChatHistory((prev) => [...prev, aiMsg]);
+      // 处理最终结果
+      const hasOperations = finalOperations.length > 0;
+
+      if (hasOperations) {
+        // Diff 模式：不直接应用，展示给用户确认
+        const diffMsg: ChatMessage = {
+          role: "diff",
+          content: finalReply,
+          pendingOperations: finalOperations,
+        };
+        setChatHistory((prev) => {
+          const updated = [...prev];
+          // 移除占位消息，添加 diff 消息
+          updated[placeholderIndex] = diffMsg;
+          return updated;
+        });
+      } else {
+        // 无操作：正常回复
+        const aiMsg: ChatMessage = {
+          role: "assistant",
+          content: finalReply || "处理完成",
+        };
+        setChatHistory((prev) => {
+          const updated = [...prev];
+          updated[placeholderIndex] = aiMsg;
+          return updated;
+        });
+      }
+
+      setStreamStatus("");
     } catch (err) {
-      const message = err instanceof Error ? err.message : "对话请求失败";
-      const errMsg: ChatMessage = { role: "assistant", content: `❌ ${message}` };
-      setChatHistory((prev) => [...prev, errMsg]);
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setStreamStatus("");
+      } else {
+        const message = err instanceof Error ? err.message : "对话请求失败";
+        setError(message);
+        const errMsg: ChatMessage = {
+          role: "assistant",
+          content: `❌ ${message}`,
+        };
+        setChatHistory((prev) => {
+          const updated = [...prev];
+          updated[placeholderIndex] = errMsg;
+          return updated;
+        });
+        setStreamStatus("");
+      }
     } finally {
       setIsChatting(false);
+      abortRef.current = null;
     }
   }, [chatHistory, isChatting, optimizedResume, resumeText, jobDescription]);
 
-  /** 用户点击保存：确认当前 AI 生成内容 */
+  // ── Diff 操作 ──
+  const acceptDiff = useCallback((msgIndex: number) => {
+    setChatHistory((prev) => {
+      const updated = [...prev];
+      const msg = updated[msgIndex];
+      if (!msg || msg.role !== "diff" || !msg.pendingOperations) return prev;
+
+      // 应用操作
+      let baseMarkdown = optimizedResume || resumeText;
+      const isEmpty = !baseMarkdown.trim();
+      if (isEmpty) {
+        baseMarkdown = "# 姓名\n";
+      }
+      const applied = applyOperations(baseMarkdown, msg.pendingOperations);
+
+      setResumeText(applied);
+      setOptimizedResume(applied);
+      const newVersions = addVersion(applied, jobDescription, "ai_chat");
+      setVersions(newVersions);
+      setHasUnconfirmedAI(true);
+
+      updated[msgIndex] = { ...msg, diffAccepted: true, pendingOperations: undefined };
+      return updated;
+    });
+  }, [optimizedResume, resumeText, jobDescription]);
+
+  const rejectDiff = useCallback((msgIndex: number) => {
+    setChatHistory((prev) => {
+      const updated = [...prev];
+      const msg = updated[msgIndex];
+      if (!msg || msg.role !== "diff") return prev;
+      updated[msgIndex] = { ...msg, diffRejected: true, pendingOperations: undefined };
+      return updated;
+    });
+  }, []);
+
   const confirmSave = useCallback(() => {
     setHasUnconfirmedAI(false);
   }, []);
 
-  /** 恢复历史版本 */
   const restoreVersion = useCallback((id: string) => {
     const all = getVersions();
     const target = all.find((v) => v.id === id);
@@ -323,15 +448,12 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     setHasUnconfirmedAI(false);
   }, []);
 
-  /** 删除历史版本 */
   const removeVersion = useCallback((id: string) => {
     const updated = deleteVersion(id);
     setVersions(updated);
   }, []);
 
-  /** 新建对话：清空简历、对话、岗位描述，开启全新简历生成 */
   const clearChatHistory = useCallback(() => {
-    // 检测是否有未保存的内容（AI 未确认 或 手动编辑未自动存版本）
     const all = getVersions();
     const latest = all[0];
     const hasUnsavedManual = !!resumeText.trim() && (!latest || latest.content !== resumeText);
@@ -343,14 +465,12 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
       const ok = window.confirm(`${reason}，确定要开启新对话吗？`);
       if (!ok) return;
 
-      // 强制保存未落盘的版本
       if (hasUnsavedManual) {
         const updated = addVersion(resumeText, jobDescription, "manual");
         setVersions(updated);
       }
     }
 
-    // 清除定时器
     if (resumeSaveTimerRef.current) { clearTimeout(resumeSaveTimerRef.current); resumeSaveTimerRef.current = undefined; }
     if (chatSaveTimerRef.current) { clearTimeout(chatSaveTimerRef.current); chatSaveTimerRef.current = undefined; }
     if (manualVersionTimerRef.current) { clearTimeout(manualVersionTimerRef.current); manualVersionTimerRef.current = undefined; }
@@ -362,24 +482,22 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     setError("");
     setIsOptimizing(false);
     setIsChatting(false);
+    setStreamStatus("");
     localStorage.removeItem(LS_RESUME);
     localStorage.removeItem(LS_JD);
     localStorage.removeItem(LS_CHAT);
   }, [hasUnconfirmedAI, resumeText, jobDescription]);
 
-  /** 删除当前版本并清空所有内容（含版本历史中最新一条） */
   const deleteCurrentAndReset = useCallback(() => {
     const ok = window.confirm("确定要删除当前简历和所有 AI 对话内容吗？此操作不可撤销。");
     if (!ok) return;
 
-    // 删除最新版本（当前简历对应的版本）
     const all = getVersions();
     if (all.length > 0) {
       const updated = deleteVersion(all[0].id);
       setVersions(updated);
     }
 
-    // 清除定时器
     if (resumeSaveTimerRef.current) { clearTimeout(resumeSaveTimerRef.current); resumeSaveTimerRef.current = undefined; }
     if (chatSaveTimerRef.current) { clearTimeout(chatSaveTimerRef.current); chatSaveTimerRef.current = undefined; }
     if (manualVersionTimerRef.current) { clearTimeout(manualVersionTimerRef.current); manualVersionTimerRef.current = undefined; }
@@ -391,6 +509,7 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     setError("");
     setIsOptimizing(false);
     setIsChatting(false);
+    setStreamStatus("");
     localStorage.removeItem(LS_RESUME);
     localStorage.removeItem(LS_JD);
     localStorage.removeItem(LS_CHAT);
@@ -422,6 +541,10 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
         sendMessage,
         versions,
         hasUnconfirmedAI,
+        streamStatus,
+        acceptDiff,
+        rejectDiff,
+        attachFileText,
       }}
     >
       {children}

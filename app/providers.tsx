@@ -1,7 +1,14 @@
 "use client";
 
 import { ThemeProvider } from "@/context/ThemeContext";
+import { PaymentProvider } from "@/context/PaymentContext";
 
-export function Providers({ children }: { children: React.ReactNode }) {
-  return <ThemeProvider>{children}</ThemeProvider>;
+export default function Providers({ children }: { children: React.ReactNode }) {
+  return (
+    <ThemeProvider>
+      <PaymentProvider>
+        {children}
+      </PaymentProvider>
+    </ThemeProvider>
+  );
 }
