@@ -9,6 +9,16 @@ import {
   deleteVersion,
   clearVersions,
 } from "@/utils/versionManager";
+import {
+  type Session,
+  getSessions,
+  getSession,
+  createSession,
+  updateSession,
+  deleteSessionById,
+  renameSession,
+  migrateFromLegacy,
+} from "@/utils/sessionManager";
 
 // ── localStorage 持久化 key ──
 const LS_RESUME = "ro_resume";
@@ -41,15 +51,16 @@ interface OptimizeOptions {
 
 /** 对话消息 */
 export interface ChatMessage {
-  role: "user" | "assistant" | "system" | "diff";
+  role: "user" | "assistant" | "system";
   content: string;
+  /** AI 思考过程 */
+  thinkingContent?: string;
+  /** 思考过程是否正在流式输出 */
+  isThinking?: boolean;
   /** 流式状态展示 */
   streamStatus?: string;
-  /** 待确认的操作（diff 模式） */
-  pendingOperations?: Operation[];
-  /** diff 相关 */
-  diffAccepted?: boolean;
-  diffRejected?: boolean;
+  /** 是否为新回复（用于打字动画） */
+  isNewReply?: boolean;
   /** 文件解析消息 */
   fileName?: string;
 }
@@ -66,6 +77,16 @@ interface ResumeState {
   hasUnconfirmedAI: boolean;
   /** 流式传输中的状态文字 */
   streamStatus: string;
+  /** 会话列表 */
+  sessions: Session[];
+  /** 当前活跃会话 ID */
+  activeSessionId: string | null;
+  /** 左侧面板模式 */
+  viewMode: "grid" | "edit";
+  /** 待审核的操作（diff 模式） */
+  pendingOperations: Operation[] | null;
+  /** 待审核的预览文本 */
+  pendingPreviewText: string;
 }
 
 interface ResumeContextValue extends ResumeState {
@@ -74,7 +95,7 @@ interface ResumeContextValue extends ResumeState {
   setOptimizedResume: (text: string) => void;
   setVersions: React.Dispatch<React.SetStateAction<ResumeVersion[]>>;
   optimize: (options?: OptimizeOptions) => Promise<void>;
-  sendMessage: (text: string) => Promise<void>;
+  sendMessage: (text: string) => Promise<boolean>;
   clearError: () => void;
   resetAll: () => void;
   confirmSave: () => void;
@@ -83,11 +104,28 @@ interface ResumeContextValue extends ResumeState {
   clearChatHistory: () => void;
   deleteCurrentAndReset: () => void;
   onOptimizedRef: React.MutableRefObject<OnOptimizedCallback>;
-  /** Diff 相关：接受/拒绝 AI 修改 */
-  acceptDiff: (msgIndex: number) => void;
-  rejectDiff: (msgIndex: number) => void;
+  /** 停止生成 */
+  stopGenerating: () => void;
+  /** 标记消息打字动画已播放 */
+  markReplyShown: (msgIndex: number) => void;
   /** 文件上传（从聊天面板上传） */
   attachFileText: (text: string, fileName: string) => void;
+  /** 会话管理 */
+  switchToSession: (id: string) => void;
+  startNewConversation: () => void;
+  deleteSessionCard: (id: string) => void;
+  /** 重命名会话卡片 */
+  renameSessionCard: (id: string, newTitle: string) => void;
+  /** 仅切换到网格视图，不清空任何数据 */
+  backToGrid: () => void;
+  /** 待审核的操作 */
+  pendingOperations: Operation[] | null;
+  /** 待审核的预览文本 */
+  pendingPreviewText: string;
+  /** 接受 diff */
+  acceptDiff: () => void;
+  /** 拒绝 diff */
+  rejectDiff: () => void;
 }
 
 const ResumeContext = createContext<ResumeContextValue | null>(null);
@@ -103,12 +141,43 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
   const [versions, setVersions] = useState<ResumeVersion[]>(() => getVersions());
   const [hasUnconfirmedAI, setHasUnconfirmedAI] = useState(false);
   const [streamStatus, setStreamStatus] = useState("");
+  const [sessions, setSessions] = useState<Session[]>(() => getSessions());
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [pendingOperations, setPendingOperations] = useState<Operation[] | null>(null);
+  const [pendingPreviewText, setPendingPreviewText] = useState("");
+  const [viewMode, setViewMode] = useState<"grid" | "edit">(() => {
+    // 如果有旧数据且无会话，迁移后进入编辑模式
+    if (typeof window === "undefined") return "grid";
+    const migrated = migrateFromLegacy();
+    if (migrated) return "edit";
+    return getSessions().length > 0 ? "grid" : "grid";
+  });
 
   const onOptimizedRef = useRef<OnOptimizedCallback>(null);
   const requestIdRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
   const clearError = useCallback(() => setError(""), []);
+
+  // ── 初始化：迁移旧数据 ──
+  useEffect(() => {
+    const migrated = migrateFromLegacy();
+    if (migrated) {
+      setSessions(getSessions());
+      setActiveSessionId(migrated.id);
+      setViewMode("edit");
+    } else {
+      // 迁移可能已在 useState 初始化中完成，补设 activeSessionId
+      const s = getSessions();
+      if (s.length > 0 && !activeSessionId) {
+        // 检查 viewMode 是否已被设为 edit（说明迁移在 useState 中发生了）
+        if (viewMode === "edit") {
+          setActiveSessionId(s[0].id);
+        }
+      }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ── 持久化 ──
   const resumeSaveTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -129,6 +198,20 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     chatSaveTimerRef.current = setTimeout(() => saveJSON(LS_CHAT, chatHistory), 500);
     return () => { if (chatSaveTimerRef.current) clearTimeout(chatSaveTimerRef.current); };
   }, [chatHistory]);
+
+  // ── 自动保存到会话 ──
+  const sessionSaveTimerRef = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => {
+    if (!activeSessionId) return;
+    if (sessionSaveTimerRef.current) clearTimeout(sessionSaveTimerRef.current);
+    sessionSaveTimerRef.current = setTimeout(() => {
+      if (resumeText.trim() || chatHistory.length > 0) {
+        const updated = updateSession(activeSessionId, { resumeText, chatHistory });
+        setSessions(updated);
+      }
+    }, 2000);
+    return () => { if (sessionSaveTimerRef.current) clearTimeout(sessionSaveTimerRef.current); };
+  }, [resumeText, chatHistory, activeSessionId]);
 
   // ── 手动编辑自动存版本 ──
   const manualVersionTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -191,13 +274,117 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
     setResumeText(text);
     const updated = addVersion(text, "", "upload");
     setVersions(updated);
-    // 在聊天中显示文件解析消息
     const sysMsg: ChatMessage = {
       role: "system",
       content: `已解析简历文件：${fileName}`,
       fileName,
     };
     setChatHistory((prev) => [...prev, sysMsg]);
+    // 创建或更新会话
+    if (activeSessionId) {
+      const updatedSessions = updateSession(activeSessionId, { resumeText: text, source: "upload" });
+      setSessions(updatedSessions);
+    } else {
+      const session = createSession(text, [], "upload");
+      setActiveSessionId(session.id);
+      setViewMode("edit");
+      setSessions(getSessions());
+    }
+  }, [activeSessionId]);
+
+  // ── 会话切换 ──
+  const saveCurrentToSession = useCallback(() => {
+    if (!resumeText.trim() && chatHistory.length === 0) return;
+    if (activeSessionId) {
+      const updated = updateSession(activeSessionId, { resumeText, chatHistory });
+      setSessions(updated);
+    } else {
+      const session = createSession(resumeText, chatHistory, "manual");
+      setSessions(getSessions());
+      setActiveSessionId(session.id);
+    }
+  }, [resumeText, chatHistory, activeSessionId]);
+
+  const switchToSession = useCallback((id: string) => {
+    // 保存当前会话
+    if (activeSessionId && (resumeText.trim() || chatHistory.length > 0)) {
+      updateSession(activeSessionId, { resumeText, chatHistory });
+    }
+    // 空 id 表示新建空白会话
+    if (!id) {
+      setResumeText("");
+      setChatHistory([]);
+      setOptimizedResume("");
+      setJobDescription("");
+      setActiveSessionId(null);
+      setViewMode("edit");
+      setError("");
+      setStreamStatus("");
+      setIsChatting(false);
+      setSessions(getSessions());
+      return;
+    }
+    // 加载目标会话
+    const session = getSession(id);
+    if (!session) return;
+    setResumeText(session.resumeText);
+    setChatHistory(session.chatHistory as ChatMessage[]);
+    setOptimizedResume(session.resumeText);
+    setJobDescription("");
+    setActiveSessionId(session.id);
+    setViewMode("edit");
+    setError("");
+    setStreamStatus("");
+    setSessions(getSessions());
+  }, [activeSessionId, resumeText, chatHistory]);
+
+  const startNewConversation = useCallback(() => {
+    // 保存当前会话（如果有内容）
+    if (resumeText.trim() || chatHistory.length > 0) {
+      if (activeSessionId) {
+        updateSession(activeSessionId, { resumeText, chatHistory });
+      } else {
+        createSession(resumeText, chatHistory, "manual");
+      }
+    }
+    // 清空工作区，回到网格
+    setResumeText("");
+    setChatHistory([]);
+    setOptimizedResume("");
+    setJobDescription("");
+    setActiveSessionId(null);
+    setViewMode("grid");
+    setError("");
+    setStreamStatus("");
+    setIsChatting(false);
+    setHasUnconfirmedAI(false);
+    setSessions(getSessions());
+    localStorage.removeItem("ro_resume");
+    localStorage.removeItem("ro_jd");
+    localStorage.removeItem("ro_chat");
+  }, [resumeText, chatHistory, activeSessionId]);
+
+  const deleteSessionCard = useCallback((id: string) => {
+    const updated = deleteSessionById(id);
+    setSessions(updated);
+    // 如果删除的是当前活跃会话，清空状态
+    if (id === activeSessionId) {
+      setResumeText("");
+      setChatHistory([]);
+      setOptimizedResume("");
+      setActiveSessionId(null);
+      setViewMode("grid");
+    }
+  }, [activeSessionId]);
+
+  const renameSessionCard = useCallback((id: string, newTitle: string) => {
+    const updated = renameSession(id, newTitle);
+    setSessions(updated);
+  }, []);
+
+  // 仅切换到网格视图，保留当前所有数据
+  const backToGrid = useCallback(() => {
+    setViewMode("grid");
   }, []);
 
   // ── optimize ──
@@ -248,8 +435,8 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
   }, [resumeText, jobDescription]);
 
   // ── 流式 sendMessage ──
-  const sendMessage = useCallback(async (text: string) => {
-    if (!text.trim() || isChatting) return;
+  const sendMessage = useCallback(async (text: string): Promise<boolean> => {
+    if (!text.trim() || isChatting) return false;
 
     const userMsg: ChatMessage = { role: "user", content: text };
     const currentHistory = [...chatHistory, userMsg];
@@ -298,6 +485,7 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
       let buffer = "";
       let finalReply = "";
       let finalOperations: Operation[] = [];
+      let finalThinkingContent = "";
 
       // 读取 SSE 流
       while (true) {
@@ -317,7 +505,6 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
             try {
               if (eventType === "status") {
                 setStreamStatus(data);
-                // 更新占位消息
                 setChatHistory((prev) => {
                   const updated = [...prev];
                   if (updated[placeholderIndex]) {
@@ -325,10 +512,55 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
                   }
                   return updated;
                 });
+              } else if (eventType === "thinking_start") {
+                // 开始思考
+                setChatHistory((prev) => {
+                  const updated = [...prev];
+                  if (updated[placeholderIndex]) {
+                    updated[placeholderIndex] = {
+                      ...updated[placeholderIndex],
+                      isThinking: true,
+                      thinkingContent: "",
+                      streamStatus: "深度思考中…",
+                    };
+                  }
+                  return updated;
+                });
+                setStreamStatus("深度思考中…");
+              } else if (eventType === "thinking") {
+                // 追加思考内容
+                finalThinkingContent += data;
+                setChatHistory((prev) => {
+                  const updated = [...prev];
+                  if (updated[placeholderIndex]) {
+                    updated[placeholderIndex] = {
+                      ...updated[placeholderIndex],
+                      thinkingContent: (updated[placeholderIndex].thinkingContent || "") + data,
+                    };
+                  }
+                  return updated;
+                });
+              } else if (eventType === "thinking_end") {
+                // 思考结束
+                setChatHistory((prev) => {
+                  const updated = [...prev];
+                  if (updated[placeholderIndex]) {
+                    updated[placeholderIndex] = {
+                      ...updated[placeholderIndex],
+                      isThinking: false,
+                      streamStatus: "正在生成回复…",
+                    };
+                  }
+                  return updated;
+                });
+                setStreamStatus("正在生成回复…");
               } else if (eventType === "result") {
-                const parsed = JSON.parse(data) as { reply: string; operations: Operation[] };
+                const parsed = JSON.parse(data) as { reply: string; operations: Operation[]; thinkingContent?: string };
                 finalReply = parsed.reply || "处理完成";
                 finalOperations = parsed.operations || [];
+                if (parsed.thinkingContent) {
+                  finalThinkingContent = parsed.thinkingContent;
+                }
               } else if (eventType === "error") {
                 throw new Error(data);
               }
@@ -339,7 +571,6 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
             }
             eventType = "";
           } else if (line.startsWith("data: ") && !eventType) {
-            // "done" 事件的 data 可能在无 event 前缀时过来
             eventType = "";
           }
         }
@@ -349,23 +580,32 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
       const hasOperations = finalOperations.length > 0;
 
       if (hasOperations) {
-        // Diff 模式：不直接应用，展示给用户确认
-        const diffMsg: ChatMessage = {
-          role: "diff",
+        // 存为待审核操作，不自动应用
+        let baseMarkdown = optimizedResume || resumeText;
+        if (!baseMarkdown.trim()) baseMarkdown = "# 姓名\n";
+        const applied = applyOperations(baseMarkdown, finalOperations);
+
+        setPendingOperations(finalOperations);
+        setPendingPreviewText(applied);
+
+        // 对话中显示文字回复
+        const aiMsg: ChatMessage = {
+          role: "assistant",
           content: finalReply,
-          pendingOperations: finalOperations,
+          thinkingContent: finalThinkingContent || undefined,
+          isNewReply: true,
         };
         setChatHistory((prev) => {
           const updated = [...prev];
-          // 移除占位消息，添加 diff 消息
-          updated[placeholderIndex] = diffMsg;
+          updated[placeholderIndex] = aiMsg;
           return updated;
         });
       } else {
-        // 无操作：正常回复
         const aiMsg: ChatMessage = {
           role: "assistant",
           content: finalReply || "处理完成",
+          thinkingContent: finalThinkingContent || undefined,
+          isNewReply: true,
         };
         setChatHistory((prev) => {
           const updated = [...prev];
@@ -375,9 +615,23 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
       }
 
       setStreamStatus("");
+      return true;
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
+        // 将遗留的 placeholder 替换为停止提示
+        setChatHistory((prev) => {
+          const updated = [...prev];
+          if (updated[placeholderIndex] && !updated[placeholderIndex].content) {
+            updated[placeholderIndex] = {
+              role: "assistant",
+              content: "已停止生成",
+              thinkingContent: updated[placeholderIndex].thinkingContent,
+            };
+          }
+          return updated;
+        });
         setStreamStatus("");
+        return false;
       } else {
         const message = err instanceof Error ? err.message : "对话请求失败";
         setError(message);
@@ -391,47 +645,62 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
           return updated;
         });
         setStreamStatus("");
+        return false;
       }
     } finally {
       setIsChatting(false);
       abortRef.current = null;
     }
-  }, [chatHistory, isChatting, optimizedResume, resumeText, jobDescription]);
+  }, [chatHistory, isChatting, optimizedResume, resumeText, jobDescription, activeSessionId]);
 
-  // ── Diff 操作 ──
-  const acceptDiff = useCallback((msgIndex: number) => {
+  const stopGenerating = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+  }, []);
+
+  const markReplyShown = useCallback((msgIndex: number) => {
     setChatHistory((prev) => {
       const updated = [...prev];
-      const msg = updated[msgIndex];
-      if (!msg || msg.role !== "diff" || !msg.pendingOperations) return prev;
-
-      // 应用操作
-      let baseMarkdown = optimizedResume || resumeText;
-      const isEmpty = !baseMarkdown.trim();
-      if (isEmpty) {
-        baseMarkdown = "# 姓名\n";
+      if (updated[msgIndex] && updated[msgIndex].isNewReply) {
+        updated[msgIndex] = { ...updated[msgIndex], isNewReply: false };
       }
-      const applied = applyOperations(baseMarkdown, msg.pendingOperations);
-
-      setResumeText(applied);
-      setOptimizedResume(applied);
-      const newVersions = addVersion(applied, jobDescription, "ai_chat");
-      setVersions(newVersions);
-      setHasUnconfirmedAI(true);
-
-      updated[msgIndex] = { ...msg, diffAccepted: true, pendingOperations: undefined };
       return updated;
     });
-  }, [optimizedResume, resumeText, jobDescription]);
+  }, []);
 
-  const rejectDiff = useCallback((msgIndex: number) => {
-    setChatHistory((prev) => {
-      const updated = [...prev];
-      const msg = updated[msgIndex];
-      if (!msg || msg.role !== "diff") return prev;
-      updated[msgIndex] = { ...msg, diffRejected: true, pendingOperations: undefined };
-      return updated;
-    });
+  const acceptDiff = useCallback(() => {
+    if (!pendingPreviewText) return;
+
+    setResumeText(pendingPreviewText);
+    setOptimizedResume(pendingPreviewText);
+    const newVersions = addVersion(pendingPreviewText, jobDescription, "ai_chat");
+    setVersions(newVersions);
+    setHasUnconfirmedAI(true);
+
+    // 保存到会话
+    if (activeSessionId) {
+      const updatedSessions = updateSession(activeSessionId, {
+        resumeText: pendingPreviewText,
+        chatHistory: chatHistory,
+        source: "ai",
+      });
+      setSessions(updatedSessions);
+    } else {
+      const newSession = createSession(pendingPreviewText, chatHistory, "ai");
+      setActiveSessionId(newSession.id);
+      setViewMode("edit");
+      setSessions(getSessions());
+    }
+
+    setPendingOperations(null);
+    setPendingPreviewText("");
+  }, [pendingPreviewText, jobDescription, activeSessionId, chatHistory]);
+
+  const rejectDiff = useCallback(() => {
+    setPendingOperations(null);
+    setPendingPreviewText("");
   }, []);
 
   const confirmSave = useCallback(() => {
@@ -542,9 +811,21 @@ export function ResumeProvider({ children }: { children: React.ReactNode }) {
         versions,
         hasUnconfirmedAI,
         streamStatus,
+        stopGenerating,
+        markReplyShown,
+        attachFileText,
+        sessions,
+        activeSessionId,
+        viewMode,
+        switchToSession,
+        startNewConversation,
+        deleteSessionCard,
+        renameSessionCard,
+        backToGrid,
+        pendingOperations,
+        pendingPreviewText,
         acceptDiff,
         rejectDiff,
-        attachFileText,
       }}
     >
       {children}

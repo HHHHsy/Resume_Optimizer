@@ -4,21 +4,61 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { useResume } from "@/context/ResumeContext";
 import { usePayment } from "@/context/PaymentContext";
 import { parseFile } from "@/utils/fileParser";
-import { computeDiff } from "@/utils/diffEngine";
-import DiffView from "@/components/DiffView";
-import { Send, Loader2, MessageSquare, Plus, Sparkles, Cpu, Paperclip, FileText, X } from "lucide-react";
+import {
+  Send, Loader2, Plus, Sparkles, Paperclip, Brain,
+  ChevronDown, Square, User, Bot, Zap, ArrowUp,
+} from "lucide-react";
 
+/* ───────────── 打字机效果 ───────────── */
+function TypewriterText({ text, animate, onComplete }: { text: string; animate?: boolean; onComplete?: () => void }) {
+  const [displayLen, setDisplayLen] = useState(animate ? 0 : text.length);
+  const targetRef = useRef(text);
+  const completedRef = useRef(!animate);
+
+  useEffect(() => {
+    if (!animate) { setDisplayLen(text.length); return; }
+    if (text !== targetRef.current) { targetRef.current = text; setDisplayLen(0); completedRef.current = false; }
+    if (displayLen >= text.length) { if (!completedRef.current) { completedRef.current = true; onComplete?.(); } return; }
+    const timer = setTimeout(() => setDisplayLen((p) => Math.min(p + 2, text.length)), 15);
+    return () => clearTimeout(timer);
+  }, [text, animate, displayLen, onComplete]);
+
+  if (!animate || displayLen >= text.length) return <>{text}</>;
+  return <>{text.slice(0, displayLen)}<span className="inline-block w-0.5 h-4 bg-theme-accent animate-pulse ml-0.5 align-middle" /></>;
+}
+
+/* ───────────── 思考过程折叠面板 ───────────── */
+function ThinkingBlock({ content, isThinking }: { content: string; isThinking?: boolean }) {
+  const [expanded, setExpanded] = useState(() => !!isThinking);
+  useEffect(() => { if (isThinking) setExpanded(true); }, [isThinking]);
+  if (!content && !isThinking) return null;
+
+  return (
+    <div className="mb-1">
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="flex items-center gap-1.5 text-[11px] text-theme-muted hover:text-theme-text transition"
+      >
+        <Brain size={12} className="text-violet-400" />
+        <span className="font-medium">{isThinking ? "思考中" : "思考过程"}</span>
+        {isThinking && <Loader2 size={10} className="animate-spin text-violet-400" />}
+        <ChevronDown size={11} className={`transition-transform duration-200 ${expanded ? "rotate-180" : ""}`} />
+      </button>
+      {expanded && (
+        <div className="mt-1 max-h-[180px] overflow-y-auto rounded-lg bg-violet-500/5 border border-violet-500/10 px-2.5 py-2 text-[11px] text-theme-muted leading-relaxed whitespace-pre-wrap scrollbar-thin">
+          {content || "正在思考…"}
+          {isThinking && <span className="animate-pulse text-violet-400 ml-0.5">▍</span>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ───────────── 主面板 ───────────── */
 export default function ChatPanel() {
   const {
-    chatHistory,
-    isChatting,
-    sendMessage,
-    clearChatHistory,
-    resumeText,
-    streamStatus,
-    acceptDiff,
-    rejectDiff,
-    attachFileText,
+    chatHistory, isChatting, sendMessage, startNewConversation,
+    streamStatus, attachFileText, stopGenerating, markReplyShown,
   } = useResume();
   const { incrementUsage, isPremium, usageCount, openPaymentModal } = usePayment();
   const [input, setInput] = useState("");
@@ -27,328 +67,176 @@ export default function ChatPanel() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatHistory, isChatting, streamStatus]);
+  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [chatHistory, isChatting, streamStatus]);
 
   const checkPaymentAndSend = useCallback(async (text: string) => {
     if (isChatting) return;
-    // 非 Premium 用户检查免费次数
-    if (!isPremium && usageCount >= 5) {
-      openPaymentModal();
-      return;
-    }
-    incrementUsage();
-    await sendMessage(text);
+    if (!isPremium && usageCount >= 5) { openPaymentModal(); return; }
+    const success = await sendMessage(text);
+    if (success) incrementUsage();
   }, [isChatting, isPremium, usageCount, incrementUsage, sendMessage, openPaymentModal]);
 
-  const handleSend = async () => {
+  const handleSend = () => {
     const trimmed = input.trim();
     if (!trimmed || isChatting) return;
-
-    if (debounceRef.current) {
-      clearTimeout(debounceRef.current);
-    }
+    if (debounceRef.current) clearTimeout(debounceRef.current);
     setInput("");
-    debounceRef.current = setTimeout(async () => {
-      await checkPaymentAndSend(trimmed);
-      debounceRef.current = null;
-    }, 100);
+    debounceRef.current = setTimeout(async () => { await checkPaymentAndSend(trimmed); debounceRef.current = null; }, 100);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); }
   };
 
   const handleSuggestionClick = (text: string) => {
     if (isChatting) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(async () => {
-      await checkPaymentAndSend(text);
-      debounceRef.current = null;
-    }, 100);
+    debounceRef.current = setTimeout(async () => { await checkPaymentAndSend(text); debounceRef.current = null; }, 100);
   };
 
-  // ── 文件上传处理 ──
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setIsParsing(true);
-    try {
-      const text = await parseFile(file);
-      attachFileText(text, file.name);
-    } catch {
-      alert("文件解析失败，请检查文件格式或手动粘贴内容。");
-    } finally {
-      setIsParsing(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
+    try { const text = await parseFile(file); attachFileText(text, file.name); }
+    catch { alert("文件解析失败，请检查文件格式或手动粘贴内容。"); }
+    finally { setIsParsing(false); if (fileInputRef.current) fileInputRef.current.value = ""; }
   };
 
   const suggestions = [
-    { icon: "📝", text: "帮我优化这份简历", desc: "优化语言表达和结构" },
-    { icon: "📊", text: "为项目经历补充量化数据", desc: "STAR方法论增强说服力" },
-    { icon: "✨", text: "润色简历措辞和语法", desc: "让描述更专业有力" },
-    { icon: "🎯", text: "帮我生成一份Java中级简历", desc: "突出与目标岗位的匹配度" },
+    { icon: <Zap size={14} />, text: "帮我优化这份简历", color: "text-amber-400" },
+    { icon: <ArrowUp size={14} />, text: "为项目经历补充量化数据", color: "text-emerald-400" },
+    { icon: <Sparkles size={14} />, text: "润色简历措辞和语法", color: "text-blue-400" },
+    { icon: <Bot size={14} />, text: "帮我生成一份Java中级简历", color: "text-violet-400" },
   ];
 
-  // ── Diff 消息渲染 ──
-  const renderDiffMessage = (msg: (typeof chatHistory)[0], idx: number) => {
-    if (!msg.pendingOperations || msg.pendingOperations.length === 0) return null;
-
-    // 为每个 modify_text 操作生成 diff
-    return (
-      <div className="space-y-3">
-        {msg.content && (
-          <p className="text-sm text-theme-text-secondary whitespace-pre-wrap">{msg.content}</p>
-        )}
-        {msg.pendingOperations.map((op, opIdx) => {
-          if (op.type === "modify_text") {
-            const hunks = computeDiff(op.oldText, op.newText);
-            return (
-              <DiffView
-                key={opIdx}
-                hunks={hunks}
-                onAccept={() => acceptDiff(idx)}
-                onReject={() => rejectDiff(idx)}
-                accepted={msg.diffAccepted}
-                rejected={msg.diffRejected}
-              />
-            );
-          }
-          if (op.type === "replace_section") {
-            // 章节替换的简化 diff
-            const oldSectionContent = extractSectionContent(resumeText, op.section);
-            const hunks = computeDiff(oldSectionContent, op.content);
-            return (
-              <div key={opIdx} className="space-y-1">
-                <p className="text-xs text-theme-dim px-1">
-                  替换章节: <span className="font-medium text-theme-text-secondary">## {op.section}</span>
-                </p>
-                <DiffView
-                  hunks={hunks}
-                  onAccept={() => acceptDiff(idx)}
-                  onReject={() => rejectDiff(idx)}
-                  accepted={msg.diffAccepted}
-                  rejected={msg.diffRejected}
-                />
-              </div>
-            );
-          }
-          if (op.type === "add_section") {
-            return (
-              <div key={opIdx} className="space-y-1">
-                <p className="text-xs text-theme-dim px-1">
-                  新增章节: <span className="font-medium text-theme-success">## {op.title}</span>
-                </p>
-                <div className="rounded-lg border border-theme-border overflow-hidden bg-app-bg">
-                  <div className="flex items-center justify-between px-3 py-2 bg-app-surface-alt border-b border-theme-border">
-                    <span className="text-xs text-theme-success flex items-center gap-1">
-                      + 新增内容
-                    </span>
-                    {!msg.diffAccepted && !msg.diffRejected && (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          onClick={() => rejectDiff(idx)}
-                          className="flex items-center gap-1 rounded-md border border-theme-border px-2.5 py-1 text-xs font-medium text-theme-text-secondary transition hover:bg-theme-danger/10 hover:border-theme-danger/30 hover:text-theme-danger"
-                        >
-                          <X size={12} />拒绝
-                        </button>
-                        <button
-                          onClick={() => acceptDiff(idx)}
-                          className="flex items-center gap-1 rounded-md bg-theme-success px-2.5 py-1 text-xs font-medium text-white transition hover:opacity-90"
-                        >
-                          接受
-                        </button>
-                      </div>
-                    )}
-                    {msg.diffAccepted && (
-                      <span className="text-xs text-theme-success">已应用</span>
-                    )}
-                    {msg.diffRejected && (
-                      <span className="text-xs text-theme-muted">已拒绝</span>
-                    )}
-                  </div>
-                  <div className="p-3 text-xs font-mono text-theme-text-secondary whitespace-pre-wrap">
-                    {op.content}
-                  </div>
-                </div>
-              </div>
-            );
-          }
-          return null;
-        })}
-        {/* 全局接受/拒绝按钮（仅 modify_text 操作没有内嵌的时候显示） */}
-        {!msg.diffAccepted && !msg.diffRejected && msg.pendingOperations.every(op => op.type !== "modify_text") && (
-          <div className="flex items-center gap-2 justify-end">
-            <button
-              onClick={() => rejectDiff(idx)}
-              className="flex items-center gap-1 rounded-md border border-theme-border px-3 py-1.5 text-xs font-medium text-theme-text-secondary transition hover:bg-theme-danger/10"
-            >
-              <X size={12} />拒绝修改
-            </button>
-            <button
-              onClick={() => acceptDiff(idx)}
-              className="flex items-center gap-1 rounded-md bg-theme-success px-3 py-1.5 text-xs font-medium text-white transition hover:opacity-90"
-            >
-              接受修改
-            </button>
-          </div>
-        )}
-      </div>
-    );
-  };
+  const hasMessages = chatHistory.length > 0;
 
   return (
-    <div className="flex h-full flex-col bg-app-surface relative overflow-hidden">
-      {/* 背景水印 */}
-      <div className="pointer-events-none absolute inset-0 select-none z-0 overflow-hidden flex flex-wrap content-start gap-16 p-12 justify-center opacity-[0.04]">
-        {Array.from({ length: 6 }, (_, i) => (
-          <span
-            key={i}
-            className="text-[22px] font-bold tracking-[0.15em] text-theme-text rotate-[-12deg] whitespace-nowrap leading-none"
-          >
-            RESUME EDITOR
-          </span>
-        ))}
-      </div>
-
-      {/* Header */}
-      <div className="relative z-10 flex flex-shrink-0 items-center justify-between border-b border-theme-border px-4 py-2.5">
+    <div className="flex h-full flex-col bg-app-surface">
+      {/* ── Header ── */}
+      <div className="flex flex-shrink-0 items-center justify-between border-b border-theme-border px-4 py-2.5">
         <div className="flex items-center gap-2">
           <div className="flex h-6 w-6 items-center justify-center rounded-md bg-theme-accent-bg">
             <Sparkles size={13} className="text-theme-accent" />
           </div>
           <span className="text-sm font-semibold text-theme-text">AI 对话</span>
-          {isChatting && (
-            <Loader2 size={12} className="animate-spin text-theme-accent" />
-          )}
+          <span className="rounded-full bg-app-surface-alt px-1.5 py-0.5 text-[10px] text-theme-dim">DeepSeek</span>
         </div>
-        <button
-          onClick={clearChatHistory}
-          className="flex items-center gap-1 rounded-md border border-theme-border-light px-2.5 py-1 text-xs font-medium text-theme-text-secondary transition hover:border-theme-border-light hover:bg-app-surface-alt hover:text-theme-text"
-        >
-          <Plus size={12} />
-          新对话
-        </button>
-      </div>
-
-      {/* Model & API Status */}
-      <div className="flex-shrink-0 border-b border-theme-border bg-app-bg/50 px-4 py-2">
-        <div className="flex items-center gap-4 text-[11px]">
-          <div className="flex items-center gap-1.5 text-theme-muted">
-            <Cpu size={11} />
-            <span>模型</span>
-            <span className="text-theme-text">DeepSeek Chat</span>
-          </div>
-          <div className="flex items-center gap-1.5 text-theme-muted">
-            <span className={`h-1.5 w-1.5 rounded-full ${isChatting ? "bg-theme-warning animate-pulse" : "bg-theme-success"}`} />
-            <span>{isChatting ? "处理中" : "API 已连接"}</span>
-          </div>
-          {/* 免费次数 */}
-          {!isPremium && (
-            <div className="flex items-center gap-1.5 text-theme-muted ml-auto">
-              <span className="text-theme-dim">免费</span>
-              <span className="text-theme-text font-medium">{usageCount}/5</span>
-            </div>
+        <div className="flex items-center gap-2">
+          {/* 用量/Premium 标识 */}
+          {!isPremium ? (
+            <span className="text-[10px] text-theme-dim">{usageCount}/5</span>
+          ) : (
+            <span className="text-[10px] font-medium text-theme-accent">Pro</span>
           )}
-          {isPremium && (
-            <div className="flex items-center gap-1.5 text-theme-accent ml-auto">
-              <span className="font-medium">Premium</span>
-            </div>
-          )}
+          <button
+            onClick={startNewConversation}
+            className="flex items-center gap-1 rounded-md border border-theme-border-light px-2 py-1 text-xs text-theme-text-secondary transition hover:bg-app-surface-alt hover:text-theme-text"
+          >
+            <Plus size={11} />
+            新对话
+          </button>
         </div>
       </div>
 
-      {/* Messages */}
-      <div className="relative z-10 flex-1 overflow-y-auto px-4 py-3 space-y-3">
-        {chatHistory.length === 0 ? (
-          <div className="flex h-full flex-col justify-center px-4">
-            <div className="text-center mb-6">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-app-surface-alt mx-auto">
-                <MessageSquare size={24} className="text-theme-dim" />
+      {/* ── 消息区域 ── */}
+      <div className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+        {!hasMessages ? (
+          /* ── 空状态：引导建议 ── */
+          <div className="flex h-full flex-col justify-center px-2">
+            <div className="text-center mb-5">
+              <div className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-theme-accent/20 to-violet-500/20">
+                <Bot size={22} className="text-theme-accent" />
               </div>
-              <p className="mt-4 text-sm font-medium text-theme-muted">开始对话</p>
-              <p className="mt-1 text-xs text-theme-dim">
-                选择一个话题开始，或上传简历文件
-              </p>
+              <p className="mt-3 text-sm font-medium text-theme-text">你好，有什么我可以帮助你的？</p>
+              <p className="mt-1 text-xs text-theme-dim">输入指令或选择以下操作</p>
             </div>
-            <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {suggestions.map((s) => (
                 <button
                   key={s.text}
                   onClick={() => handleSuggestionClick(s.text)}
                   disabled={isChatting}
-                  className="flex items-start gap-3 rounded-xl border border-theme-border bg-app-surface-alt/50 px-4 py-3 text-left transition hover:border-theme-accent/30 hover:bg-theme-accent-bg/30 disabled:opacity-50"
+                  className="flex flex-col items-start gap-1.5 rounded-xl border border-theme-border/60 bg-app-surface-alt/40 px-3 py-2.5 text-left transition hover:border-theme-accent/30 hover:bg-theme-accent-bg/20 disabled:opacity-40"
                 >
-                  <span className="mt-0.5 text-base flex-shrink-0">{s.icon}</span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-theme-text">{s.text}</div>
-                    <div className="mt-0.5 text-xs text-theme-dim">{s.desc}</div>
-                  </div>
+                  <span className={s.color}>{s.icon}</span>
+                  <span className="text-xs leading-snug text-theme-text">{s.text}</span>
                 </button>
               ))}
             </div>
           </div>
         ) : (
+          /* ── 消息列表 ── */
           chatHistory.map((msg, i) => {
             const isUser = msg.role === "user";
-            const isError = msg.content.startsWith("❌");
             const isSystem = msg.role === "system";
-            const isDiff = msg.role === "diff";
+            const isError = !isUser && msg.content.startsWith("❌");
+            const isPlaceholder = !isUser && !isSystem && !msg.content;
 
-            if (isDiff) {
-              return (
-                <div key={i} className="flex justify-start">
-                  <div className="max-w-[95%] w-full bg-app-surface-alt rounded-2xl rounded-bl-md overflow-hidden">
-                    <div className="px-3.5 py-2.5">
-                      {renderDiffMessage(msg, i)}
-                    </div>
-                  </div>
-                </div>
-              );
-            }
-
+            // 系统消息（文件上传等）
             if (isSystem) {
               return (
                 <div key={i} className="flex justify-center">
-                  <div className="flex items-center gap-2 rounded-full bg-theme-accent-bg/50 border border-theme-accent/10 px-3 py-1.5 text-xs text-theme-accent">
-                    <FileText size={12} />
+                  <span className="rounded-full bg-app-surface-alt border border-theme-border/40 px-3 py-1 text-[11px] text-theme-dim">
                     {msg.content}
-                  </div>
+                  </span>
                 </div>
               );
             }
 
             return (
-              <div
-                key={i}
-                className={`flex ${isUser ? "justify-end" : "justify-start"}`}
-              >
-                <div
-                  className={`max-w-[85%] px-3.5 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words ${
-                    isUser
-                      ? "bg-theme-accent text-white rounded-2xl rounded-br-md"
-                      : isError
-                        ? "bg-theme-danger-bg text-theme-danger border border-theme-danger/20 rounded-2xl rounded-bl-md"
-                        : "bg-app-surface-alt text-theme-text rounded-2xl rounded-bl-md"
-                  }`}
-                >
-                  {msg.content}
+              <div key={i} className={`flex gap-2 ${isUser ? "flex-row-reverse" : "flex-row"}`}>
+                {/* 头像 */}
+                <div className={`flex-shrink-0 mt-0.5 flex h-6 w-6 items-center justify-center rounded-full ${
+                  isUser ? "bg-theme-accent" : "bg-app-surface-alt border border-theme-border/60"
+                }`}>
+                  {isUser
+                    ? <User size={12} className="text-white" />
+                    : <Bot size={12} className="text-theme-accent" />
+                  }
+                </div>
+
+                {/* 消息内容 */}
+                <div className={`max-w-[80%] space-y-1 ${isUser ? "items-end" : "items-start"}`}>
+                  {/* 思考过程 */}
+                  {!isUser && (msg.thinkingContent || msg.isThinking) && (
+                    <ThinkingBlock content={msg.thinkingContent || ""} isThinking={msg.isThinking} />
+                  )}
+
+                  {/* 消息气泡 */}
+                  {(isUser || msg.content) ? (
+                    <div className={`rounded-2xl px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap break-words ${
+                      isUser
+                        ? "bg-theme-accent text-white rounded-tr-md"
+                        : isError
+                          ? "bg-red-500/10 text-red-400 border border-red-500/15 rounded-tl-md"
+                          : "bg-app-surface-alt text-theme-text rounded-tl-md"
+                    }`}>
+                      {!isUser && msg.isNewReply ? (
+                        <TypewriterText text={msg.content} animate onComplete={() => markReplyShown(i)} />
+                      ) : msg.content}
+                    </div>
+                  ) : isPlaceholder && !msg.isThinking ? (
+                    <div className="flex items-center gap-2 rounded-2xl rounded-tl-md bg-app-surface-alt px-3 py-2.5 text-[13px] text-theme-muted">
+                      <Loader2 size={12} className="animate-spin text-theme-accent" />
+                      <span>{msg.streamStatus || streamStatus || "正在处理…"}</span>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             );
           })
         )}
 
-        {/* 流式加载中提示 */}
-        {isChatting && streamStatus && (
-          <div className="flex justify-start">
-            <div className="flex items-center gap-2 rounded-2xl rounded-bl-md bg-app-surface-alt px-3.5 py-2.5 text-sm text-theme-muted">
-              <Loader2 size={13} className="animate-spin" />
+        {/* 流式状态（无 placeholder 时的 fallback） */}
+        {isChatting && streamStatus && !chatHistory.some(m => m.role === "assistant" && !m.content && !m.isThinking) && (
+          <div className="flex gap-2">
+            <div className="flex-shrink-0 mt-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-app-surface-alt border border-theme-border/60">
+              <Bot size={12} className="text-theme-accent" />
+            </div>
+            <div className="flex items-center gap-2 rounded-2xl rounded-tl-md bg-app-surface-alt px-3 py-2.5 text-[13px] text-theme-muted">
+              <Loader2 size={12} className="animate-spin text-theme-accent" />
               <span>{streamStatus}</span>
             </div>
           </div>
@@ -357,63 +245,52 @@ export default function ChatPanel() {
         <div ref={bottomRef} />
       </div>
 
-      {/* Input */}
-      <div className="relative z-10 flex-shrink-0 border-t border-theme-border p-3">
-        {/* 文件解析中提示 */}
+      {/* ── 输入区 ── */}
+      <div className="flex-shrink-0 p-3 pt-2">
         {isParsing && (
-          <div className="mb-2 flex items-center gap-2 rounded-lg bg-theme-accent-bg/50 px-3 py-1.5 text-xs text-theme-accent">
-            <Loader2 size={12} className="animate-spin" />
+          <div className="mb-2 flex items-center gap-2 rounded-lg bg-theme-accent-bg/40 px-3 py-1.5 text-xs text-theme-accent">
+            <Loader2 size={11} className="animate-spin" />
             正在解析文件…
           </div>
         )}
-        <div className="flex items-end gap-2">
-          {/* 文件上传按钮 */}
+        <div className="flex items-center gap-0 rounded-xl border border-theme-border/60 bg-app-surface-alt transition-colors focus-within:border-theme-accent/40 focus-within:ring-1 focus-within:ring-theme-accent/15">
           <button
             onClick={() => fileInputRef.current?.click()}
             disabled={isChatting || isParsing}
-            className="flex-shrink-0 rounded-xl border border-theme-border-light bg-app-surface-alt p-2.5 text-theme-muted transition hover:border-theme-accent/30 hover:text-theme-accent disabled:opacity-40 disabled:cursor-not-allowed"
+            className="flex-shrink-0 flex items-center justify-center h-9 w-9 ml-0.5 rounded-lg text-theme-dim hover:text-theme-text hover:bg-white/60 dark:hover:bg-white/5 transition disabled:opacity-30"
             title="上传简历文件"
           >
-            <Paperclip size={16} />
+            <Paperclip size={15} />
           </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".docx,.pdf"
-            onChange={handleFileUpload}
-            className="hidden"
-          />
+          <input ref={fileInputRef} type="file" accept=".docx,.pdf" onChange={handleFileUpload} className="hidden" />
           <textarea
-            rows={2}
+            rows={1}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="输入修改指令，或上传简历文件…"
+            placeholder="输入你的需求…"
             disabled={isChatting}
-            className="flex-1 resize-none rounded-xl border border-theme-border-light bg-app-surface-alt px-3.5 py-2.5 text-sm text-theme-text placeholder-theme-muted outline-none transition focus:border-theme-accent/50 focus:ring-2 focus:ring-theme-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex-1 resize-none bg-transparent py-2 text-sm text-theme-text placeholder-theme-dim outline-none disabled:opacity-40"
           />
-          <button
-            onClick={handleSend}
-            disabled={!input.trim() || isChatting}
-            className="flex-shrink-0 rounded-xl bg-theme-accent p-2.5 text-white transition hover:bg-theme-accent-hover disabled:bg-theme-border-light disabled:text-theme-muted disabled:cursor-not-allowed"
-          >
-            <Send size={16} />
-          </button>
+          {isChatting ? (
+            <button
+              onClick={stopGenerating}
+              className="flex-shrink-0 flex items-center justify-center h-9 w-9 mr-0.5 rounded-lg text-red-400 hover:bg-red-500/10 transition"
+              title="停止生成"
+            >
+              <Square size={14} />
+            </button>
+          ) : (
+            <button
+              onClick={handleSend}
+              disabled={!input.trim()}
+              className="flex-shrink-0 flex items-center justify-center h-8 w-8 mr-1 rounded-lg bg-theme-accent text-white transition hover:bg-theme-accent-hover disabled:opacity-30"
+            >
+              <Send size={14} />
+            </button>
+          )}
         </div>
       </div>
     </div>
   );
-}
-
-/**
- * 从简历 Markdown 中提取指定章节内容（用于 replace_section 的 diff）
- */
-function extractSectionContent(markdown: string, section: string): string {
-  const escapedSection = section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regex = new RegExp(
-    `##\\s+${escapedSection}\\s*\\n([\\s\\S]*?)(?=\\n##\\s|$)`,
-    "im"
-  );
-  const match = markdown.match(regex);
-  return match ? match[1].trim() : "";
 }

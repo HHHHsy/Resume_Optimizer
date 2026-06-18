@@ -8,15 +8,15 @@ import { normalizeMarkdown } from "@/utils/markdownNormalizer";
 import { generatePdf } from "@/utils/pdfGenerator";
 import { parseFile } from "@/utils/fileParser";
 import { addVersion } from "@/utils/versionManager";
-import { FileDown, Loader2, Save, AlertTriangle, Eye, Upload } from "lucide-react";
+import { FileDown, Loader2, Save, AlertTriangle, Eye, Upload, GitCompareArrows } from "lucide-react";
 
 export default function ResumePreview({
   scrollRef,
 }: {
   scrollRef?: React.RefCallback<HTMLDivElement>;
 }) {
-  const { optimizedResume, resumeText, hasUnconfirmedAI, confirmSave, setResumeText, setVersions } = useResume();
-  const rawContent = optimizedResume || resumeText;
+  const { optimizedResume, resumeText, hasUnconfirmedAI, confirmSave, setResumeText, setVersions, pendingPreviewText } = useResume();
+  const rawContent = pendingPreviewText || optimizedResume || resumeText;
   const previewContent = useMemo(() => normalizeMarkdown(rawContent), [rawContent]);
   const previewRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -72,9 +72,17 @@ export default function ResumePreview({
       {/* 预览头部 */}
       <div className="flex flex-shrink-0 items-center justify-between border-b border-theme-border px-4 py-2.5">
         <div className="flex items-center gap-2">
-          <Eye size={15} className="text-theme-text-secondary" />
-          <span className="text-xs font-medium text-theme-text-secondary tracking-wide">简历预览</span>
-          {hasUnconfirmedAI && (
+          <div className="flex h-6 w-6 items-center justify-center rounded-md bg-app-surface-alt">
+            <Eye size={13} className="text-theme-muted" />
+          </div>
+          <span className="text-sm font-semibold text-theme-text">简历预览</span>
+          {pendingPreviewText && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-theme-accent/15 px-2 py-0.5 text-[10px] font-medium text-theme-accent">
+              <GitCompareArrows size={10} />
+              预览修改中的版本
+            </span>
+          )}
+          {hasUnconfirmedAI && !pendingPreviewText && (
             <span className="rounded-full bg-theme-warning/20 px-2 py-0.5 text-[10px] font-medium text-theme-warning">
               待确认
             </span>
@@ -110,10 +118,9 @@ export default function ResumePreview({
       )}
 
       {/* 纸张预览区 */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto bg-app-surface-alt/50 p-6">
-        <div className="mx-auto max-w-[210mm]">
-          {!previewContent ? (
-            <div className="flex min-h-[500px] flex-col items-center justify-center rounded-lg border-2 border-dashed border-theme-border bg-app-surface-alt/30">
+      <div ref={scrollRef} className={`flex-1 overflow-y-auto bg-app-surface-alt/50 ${!previewContent ? "flex items-center justify-center" : "p-6"}`}>
+        {!previewContent ? (
+            <div className="flex flex-col items-center justify-center">
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-app-surface-alt">
                 <Eye size={20} className="text-theme-dim" />
               </div>
@@ -137,6 +144,7 @@ export default function ResumePreview({
               <input ref={fileInputRef} type="file" accept=".docx,.pdf" onChange={handleFileUpload} className="hidden" />
             </div>
           ) : (
+            <div className="mx-auto max-w-[210mm]">
             <div key={animKey} className="animate-fade-slide-in" style={{ transformOrigin: "top center" }}>
             <div
               ref={previewRef}
@@ -159,8 +167,8 @@ export default function ResumePreview({
               </div>
             </div>
             </div>
+            </div>
           )}
-        </div>
       </div>
     </div>
   );

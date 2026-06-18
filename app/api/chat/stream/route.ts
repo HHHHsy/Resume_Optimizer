@@ -153,6 +153,18 @@ function buildSystemPrompt(): string {
     "- ## 教育经历：第一行是学校全称 学历 专业全称 起止时间，第二行资格证书，第三行奖项荣誉",
     "- ## 标题之间、项目之间各空一行",
     "",
+    "【思考过程】",
+    "在输出 JSON 之前，你必须先用 <think> 标签输出简要的分析思考过程。",
+    "格式：",
+    "<think>",
+    "1. 理解用户需求：...",
+    "2. 分析当前简历状况：...",
+    "3. 优化策略：...",
+    "</think>",
+    '{"reply":"...","operations":[...]}',
+    "",
+    "注意：<think> 中的内容会实时展示给用户，请用简洁中文描述你的分析思路（3-6句话）。",
+    "",
     "【输出格式 —— 必须严格遵守】",
     "你的整个回复必须是一个合法的 JSON 对象，格式如下：",
     '{"reply":"对用户的中文回复","operations":[操作指令]}',
@@ -166,7 +178,7 @@ function buildSystemPrompt(): string {
     '{"type":"replace_section","section":"核心技能","content":"纯章节内容…"}',
     "",
     "【硬性要求】",
-    "- 回复必须是纯 JSON，不要有 ```json 代码块包裹，不要有任何额外文字",
+    "- <think>标签之后的内容必须是纯 JSON，不要有 ```json 代码块包裹",
     "- 全文优化只用一个 modify_text 操作，oldText 必须复制用户消息中的原文",
     "- newText 必须是一份完整的 Markdown 简历，包含 # 姓名行 + 4个 ## 标题章节",
     "- replace_section 仅用于局部章节修改，content 是【纯章节内容】，不包含 ## 标题行",
@@ -269,6 +281,178 @@ async function callAIFull(
   return data?.choices?.[0]?.message?.content || null;
 }
 
+// ── AI 流式调用（支持 reasoning_content 和 <think> 标签双模式） ──
+async function callAIStreaming(
+  apiKey: string,
+  baseURL: string,
+  model: string,
+  messages: Array<{ role: string; content: string }>,
+  sseController: ReadableStreamDefaultController,
+): Promise<{ thinking: string; content: string } | null> {
+  const apiUrl = `${baseURL.replace(/\/+$/, "")}/chat/completions`;
+  const response = await fetch(apiUrl, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({ model, messages, temperature: 0.7, max_tokens: 8000, stream: true }),
+  });
+  if (!response.ok) return null;
+
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let fullThinking = "";
+  let fullContent = "";
+  let thinkingStartSent = false;
+  let thinkingEndSent = false;
+  let hasReasoningContent = false;
+
+  // <think> 标签状态机（用于无 reasoning_content 的模型）
+  let tagState: "init" | "thinking" | "json" = "init";
+  let thinkContentStart = -1;
+  let thinkSentChars = 0;
+
+  // 安全地流式发送 <think> 内容（保留末尾缓冲区以检测 </think> 标签）
+  const flushThinking = () => {
+    if (tagState !== "thinking" || thinkContentStart < 0) return;
+    const safeEnd = Math.max(thinkContentStart, fullContent.length - 9);
+    if (safeEnd > thinkContentStart + thinkSentChars) {
+      const chunk = fullContent.slice(thinkContentStart + thinkSentChars, safeEnd);
+      if (chunk) {
+        sendSSE(sseController, "thinking", chunk);
+        fullThinking += chunk;
+        thinkSentChars += chunk.length;
+      }
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() || "";
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data: ")) continue;
+      const data = trimmed.slice(6);
+      if (data === "[DONE]") continue;
+
+      try {
+        const parsed = JSON.parse(data);
+        const delta = parsed.choices?.[0]?.delta;
+        if (!delta) continue;
+
+        // ── 优先：DeepSeek reasoning_content（R1 模型） ──
+        if (delta.reasoning_content) {
+          hasReasoningContent = true;
+          if (!thinkingStartSent) {
+            sendSSE(sseController, "thinking_start", "");
+            thinkingStartSent = true;
+          }
+          fullThinking += delta.reasoning_content;
+          sendSSE(sseController, "thinking", delta.reasoning_content);
+        }
+
+        // ── content stream ──
+        if (delta.content) {
+          fullContent += delta.content;
+
+          // 如果已有 reasoning_content，content 就是纯 JSON，发送 thinking_end 后跳过
+          if (hasReasoningContent) {
+            if (thinkingStartSent && !thinkingEndSent) {
+              sendSSE(sseController, "thinking_end", "");
+              thinkingEndSent = true;
+            }
+            continue;
+          }
+
+          // ── <think> 标签状态机解析 ──
+          if (tagState === "init") {
+            const tagIdx = fullContent.indexOf("<think>");
+            if (tagIdx !== -1) {
+              tagState = "thinking";
+              thinkContentStart = tagIdx + 7;
+              if (!thinkingStartSent) {
+                sendSSE(sseController, "thinking_start", "");
+                thinkingStartSent = true;
+              }
+              // 检查 </think> 是否已在缓冲区
+              const endIdx = fullContent.indexOf("</think>", thinkContentStart);
+              if (endIdx !== -1) {
+                const thinkText = fullContent.slice(thinkContentStart, endIdx);
+                fullThinking = thinkText;
+                sendSSE(sseController, "thinking", thinkText);
+                sendSSE(sseController, "thinking_end", "");
+                thinkingEndSent = true;
+                tagState = "json";
+              } else {
+                flushThinking();
+              }
+            } else if (fullContent.length > 30 && !fullContent.trimStart().startsWith("<")) {
+              // 没有 <think> 标签，直接当作 JSON
+              tagState = "json";
+            }
+          } else if (tagState === "thinking") {
+            const endIdx = fullContent.indexOf("</think>", thinkContentStart);
+            if (endIdx !== -1) {
+              // 发送剩余思考内容
+              const unsent = fullContent.slice(thinkContentStart + thinkSentChars, endIdx);
+              if (unsent) {
+                sendSSE(sseController, "thinking", unsent);
+                fullThinking += unsent;
+              }
+              sendSSE(sseController, "thinking_end", "");
+              thinkingEndSent = true;
+              tagState = "json";
+            } else {
+              flushThinking();
+            }
+          }
+          // tagState === "json": 静默累积
+        }
+      } catch {
+        // 忽略不完整的 JSON chunk
+      }
+    }
+  }
+
+  // 流结束后的清理
+  if (thinkingStartSent && !thinkingEndSent) {
+    // 流结束但 </think> 未找到
+    if (tagState === "thinking" && thinkContentStart >= 0) {
+      const remaining = fullContent.slice(thinkContentStart + thinkSentChars);
+      if (remaining) {
+        sendSSE(sseController, "thinking", remaining);
+        fullThinking += remaining;
+      }
+    }
+    sendSSE(sseController, "thinking_end", "");
+  }
+
+  // 从 fullContent 中剥离 <think> 块，提取 JSON 部分
+  let jsonContent = fullContent;
+  const thinkBlockRegex = /<think>[\s\S]*?<\/think>/;
+  const blockMatch = jsonContent.match(thinkBlockRegex);
+  if (blockMatch) {
+    jsonContent = jsonContent.replace(blockMatch[0], "").trim();
+  } else if (tagState === "thinking") {
+    // </think> 从未出现，尝试提取 <think> 之后的 JSON
+    const idx = jsonContent.indexOf("<think>");
+    if (idx !== -1) {
+      jsonContent = jsonContent.slice(idx);
+      // 尝试找到 JSON 开始
+      const jsonStart = jsonContent.indexOf("{");
+      jsonContent = jsonStart !== -1 ? jsonContent.slice(jsonStart) : "";
+    }
+  }
+
+  return { thinking: fullThinking, content: jsonContent };
+}
+
 // ── SSE 编码器 ──
 const encoder = new TextEncoder();
 
@@ -343,33 +527,41 @@ export async function POST(request: NextRequest) {
     stream = new ReadableStream({
       async start(controller) {
         try {
-          // 阶段 1：分析请求
-          sendSSE(controller, "status", "正在解析您的需求…");
+          // 阶段 1：连接 AI 服务
+          sendSSE(controller, "status", "正在连接 AI 服务…");
 
-          // 阶段 2：调用 AI
-          sendSSE(controller, "status", "正在分析简历结构与内容…");
-
-          let rawContent = await callAIFull(apiKey, baseURL, model, [
+          // 阶段 2：流式调用 AI（思考过程实时透传）
+          const aiMessages = [
             { role: "system", content: buildSystemPrompt() },
             ...compressed,
             { role: "user", content: userMessage },
-          ]);
+          ];
 
-          if (rawContent === null) {
+          const streamResult = await callAIStreaming(apiKey, baseURL, model, aiMessages, controller);
+
+          let rawContent: string | null = null;
+          let thinkingContent = "";
+
+          if (streamResult) {
+            rawContent = streamResult.content;
+            thinkingContent = streamResult.thinking;
+          }
+
+          if (rawContent === null || rawContent === undefined) {
             sendSSE(controller, "error", "AI 服务请求失败，请检查网络或 API 配置");
             controller.close();
             return;
           }
 
           if (!rawContent) {
-            sendSSE(controller, "result", { reply: "AI 返回内容为空", operations: [] });
+            sendSSE(controller, "result", { reply: "AI 返回内容为空", operations: [], thinkingContent });
             sendSSE(controller, "done", null);
             controller.close();
             return;
           }
 
           // 阶段 3：解析 AI 响应
-          sendSSE(controller, "status", "正在解析 AI 优化结果…");
+          sendSSE(controller, "status", "正在解析优化结果…");
 
           let parsed = parseAIResponse(rawContent);
 
@@ -379,7 +571,7 @@ export async function POST(request: NextRequest) {
             sendSSE(controller, "status", "检测到 Markdown 格式简历，自动封装中…");
           }
 
-          // Fallback 2: 重试
+          // Fallback 2: 重试（使用非流式调用）
           if (!parsed) {
             sendSSE(controller, "status", "AI 响应格式异常，正在重试…");
 
@@ -412,15 +604,16 @@ export async function POST(request: NextRequest) {
           }
 
           // 阶段 4：返回结果
-          sendSSE(controller, "status", "优化完成，请查看差异对比");
+          sendSSE(controller, "status", "处理完成");
 
           const result = {
             reply: (parsed.reply || "收到，已为您处理") as string,
             operations: Array.isArray(parsed.operations) ? parsed.operations : [],
+            thinkingContent,
           };
 
-          // 缓存结果
-          cacheSet(cacheKey, result);
+          // 缓存结果（不含 thinkingContent 以节省内存）
+          cacheSet(cacheKey, { reply: result.reply, operations: result.operations });
 
           sendSSE(controller, "result", result);
           sendSSE(controller, "done", null);
