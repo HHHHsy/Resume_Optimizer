@@ -7,8 +7,9 @@ const cache = new Map<string, { data: { reply: string; operations: unknown[] }; 
 const CACHE_MAX_SIZE = 50;
 const CACHE_TTL = 5 * 60 * 1000;
 
-function getCacheKey(resume: string, message: string): string {
-  return createHash("md5").update(`${resume}|||${message}`).digest("hex");
+function getCacheKey(resume: string, message: string, history?: Array<{ role: string; content: string }>): string {
+  const historyHash = history?.length ? history.slice(-3).map(h => `${h.role}:${h.content.slice(0, 60)}`).join("|") : "";
+  return createHash("md5").update(`${resume}|||${message}|||${historyHash}`).digest("hex");
 }
 
 function cacheGet(key: string) {
@@ -24,7 +25,7 @@ function cacheGet(key: string) {
 }
 
 function cacheSet(key: string, data: { reply: string; operations: unknown[] }) {
-  if (cache.size >= CACHE_MAX_SIZE) {
+  if (cache.size >= CACHE_MAX_SIZE && !cache.has(key)) {
     const firstKey = cache.keys().next().value;
     if (firstKey) cache.delete(firstKey);
   }
@@ -469,10 +470,11 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { message, currentResume, history } = body as {
+    const { message, currentResume, history, model: requestedModel } = body as {
       message?: string;
       currentResume?: string;
       history?: Array<{ role: string; content: string }>;
+      model?: string;
     };
 
     if (!message) {
@@ -480,13 +482,13 @@ export async function POST(request: NextRequest) {
     }
 
     const resumeContent = currentResume || "";
-    const cacheKey = getCacheKey(resumeContent, message);
+    const cacheKey = getCacheKey(resumeContent, message, history);
     const cached = cacheGet(cacheKey);
 
     // ── 环境变量 ──
     const apiKey = process.env.NEXT_PUBLIC_AI_API_KEY;
     const baseURL = process.env.AI_BASE_URL || "https://api.deepseek.com";
-    const model = process.env.AI_MODEL || "deepseek-chat";
+    const model = requestedModel || process.env.AI_MODEL || "deepseek-chat";
 
     if (!apiKey || apiKey === "your-api-key-here") {
       stream = new ReadableStream({

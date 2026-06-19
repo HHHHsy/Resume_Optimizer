@@ -6,9 +6,10 @@ import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import { normalizeMarkdown } from "@/utils/markdownNormalizer";
 import { generatePdf } from "@/utils/pdfGenerator";
+import { generateWord } from "@/utils/wordGenerator";
 import { parseFile } from "@/utils/fileParser";
 import { addVersion } from "@/utils/versionManager";
-import { FileDown, Loader2, Save, AlertTriangle, Eye, Upload, GitCompareArrows } from "lucide-react";
+import { FileDown, FileText, Loader2, Save, AlertTriangle, Eye, Upload, GitCompareArrows } from "lucide-react";
 
 export default function ResumePreview({
   scrollRef,
@@ -21,6 +22,7 @@ export default function ResumePreview({
   const previewRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingWord, setIsExportingWord] = useState(false);
   const [isParsing, setIsParsing] = useState(false);
 
   // AI 生成后触发过渡动画
@@ -47,6 +49,22 @@ export default function ResumePreview({
       alert(`PDF 导出失败：${msg}`);
     } finally {
       setIsExporting(false);
+    }
+  };
+
+  const handleExportWord = async () => {
+    if (!previewContent) {
+      alert("请先输入简历内容");
+      return;
+    }
+    setIsExportingWord(true);
+    try {
+      await generateWord(rawContent);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "导出失败";
+      alert(`Word 导出失败：${msg}`);
+    } finally {
+      setIsExportingWord(false);
     }
   };
 
@@ -88,18 +106,32 @@ export default function ResumePreview({
             </span>
           )}
         </div>
-        <button
-          onClick={handleExportPdf}
-          disabled={isExporting || !previewContent}
-          className="flex items-center gap-1.5 rounded-md border border-theme-border-light bg-app-surface-alt px-3 py-1 text-xs font-medium text-theme-text transition hover:bg-app-surface-alt/70 hover:text-theme-text disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {isExporting ? (
-            <Loader2 size={12} className="animate-spin" />
-          ) : (
-            <FileDown size={12} />
-          )}
-          {isExporting ? "导出中…" : "导出 PDF"}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={handleExportWord}
+            disabled={isExportingWord || !previewContent}
+            className="flex items-center gap-1.5 rounded-md border border-theme-border-light bg-app-surface-alt px-3 py-1 text-xs font-medium text-theme-text transition hover:bg-app-surface-alt/70 hover:text-theme-text disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {isExportingWord ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <FileText size={12} />
+            )}
+            {isExportingWord ? "导出中…" : "导出 Word"}
+          </button>
+          <button
+            onClick={handleExportPdf}
+            disabled={isExporting || !previewContent}
+            className="flex items-center gap-1.5 rounded-md border border-theme-border-light bg-app-surface-alt px-3 py-1 text-xs font-medium text-theme-text transition hover:bg-app-surface-alt/70 hover:text-theme-text disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {isExporting ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <FileDown size={12} />
+            )}
+            {isExporting ? "导出中…" : "导出 PDF"}
+          </button>
+        </div>
       </div>
 
       {/* AI 未确认保存提示条 */}

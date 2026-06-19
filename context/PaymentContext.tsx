@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useCallback, useEffect } from "react";
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
 
 // ── 支付状态 ──
 const LS_PAYMENT = "ro_payment";
@@ -19,6 +19,7 @@ interface PaymentContextValue extends PaymentState {
   openPaymentModal: () => void;
   closePaymentModal: () => void;
   resetUsage: () => void;
+  onLimitReachedRef: React.MutableRefObject<(() => void) | null>;
 }
 
 const PaymentContext = createContext<PaymentContextValue | null>(null);
@@ -59,6 +60,7 @@ export function PaymentProvider({ children }: { children: React.ReactNode }) {
     return data.usageCount;
   });
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const onLimitReachedRef = useRef<(() => void) | null>(null);
 
   // 检查是否超出免费额度，自动弹出支付弹窗
   const checkAndShowPayment = useCallback(() => {
@@ -79,6 +81,7 @@ export function PaymentProvider({ children }: { children: React.ReactNode }) {
     saveUsage(newCount);
     if (newCount >= FREE_LIMIT) {
       setShowPaymentModal(true);
+      onLimitReachedRef.current?.();
       return false;
     }
     return true;
@@ -114,6 +117,7 @@ export function PaymentProvider({ children }: { children: React.ReactNode }) {
         openPaymentModal,
         closePaymentModal,
         resetUsage,
+        onLimitReachedRef,
       }}
     >
       {children}

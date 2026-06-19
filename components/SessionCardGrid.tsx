@@ -5,8 +5,9 @@ import {
   Plus, FileText, Sparkles, Upload, Edit3,
   ChevronDown, ChevronRight, Layers, Info,
   PenLine, MessageSquareText, FileDown, Lightbulb, CheckCircle2,
-  Hash, Type, Tag, Trash2,
+  Hash, Type, Tag, Trash2, X,
 } from "lucide-react";
+import { RESUME_TEMPLATES } from "@/data/resumeTemplates";
 
 interface SessionItem {
   id: string;
@@ -23,6 +24,7 @@ interface SessionCardProps {
   onDelete: (id: string) => void;
   onRename: (id: string, newTitle: string) => void;
   onNewSession: () => void;
+  onNewSessionWithContent?: (content: string) => void;
   activeSessionId?: string | null;
   hasPending?: boolean;
 }
@@ -63,9 +65,10 @@ function getSourceInfo(source: string) {
 const GAP = 10;
 const FOLD_BAR_H = 48;
 
-function getCols(count: number): number {
-  if (count <= 4) return 2;
-  if (count <= 8) return 3;
+function getCols(width: number): number {
+  if (width < 300) return 1;
+  if (width < 500) return 2;
+  if (width < 700) return 3;
   return 4;
 }
 
@@ -118,6 +121,7 @@ function extractResumeInfo(text: string) {
 }
 
 const colsClass: Record<number, string> = {
+  1: "grid-cols-1",
   2: "grid-cols-2",
   3: "grid-cols-3",
   4: "grid-cols-4",
@@ -159,7 +163,7 @@ const TIPS = [
   "每次 AI 优化会自动保存为新版本",
 ];
 
-function GuidePanel({ onNewSession }: { onNewSession: () => void }) {
+function GuidePanel({ onNewSession, onShowHistory, hasHistory }: { onNewSession: () => void; onShowHistory: () => void; hasHistory: boolean }) {
   return (
     <div className="h-full flex flex-col items-center overflow-y-auto px-5 py-6 scrollbar-thin">
       {/* 标题 */}
@@ -215,6 +219,17 @@ function GuidePanel({ onNewSession }: { onNewSession: () => void }) {
           ))}
         </div>
       </div>
+
+      {/* 查看历史简历 */}
+      {hasHistory && (
+        <button
+          onClick={onShowHistory}
+          className="flex items-center gap-2 rounded-xl border border-theme-border-light px-5 py-2.5 text-sm font-medium text-theme-text-secondary hover:bg-app-surface-alt transition-colors mb-3"
+        >
+          <Layers size={14} />
+          查看历史简历
+        </button>
+      )}
 
       {/* CTA */}
       <button
@@ -421,18 +436,15 @@ function CompactListItem({
 
 // ── 主组件 ──
 
-export default function SessionCardGrid({ sessions, onSelect, onDelete, onRename, onNewSession, activeSessionId, hasPending }: SessionCardProps) {
+export default function SessionCardGrid({ sessions, onSelect, onDelete, onRename, onNewSession, onNewSessionWithContent, activeSessionId, hasPending }: SessionCardProps) {
   const [foldedExpanded, setFoldedExpanded] = useState(false);
-  const [showGuide, setShowGuide] = useState(sessions.length === 0);
+  const [showGuide, setShowGuide] = useState(true);
+  const [showTemplateModal, setShowTemplateModal] = useState(false);
   const contentRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
 
-  // 检测 0 → 1 自动收起引导
   const prevCount = useRef(sessions.length);
   useEffect(() => {
-    if (prevCount.current === 0 && sessions.length > 0) {
-      setShowGuide(false);
-    }
     if (sessions.length === 0) {
       setShowGuide(true);
     }
@@ -451,7 +463,7 @@ export default function SessionCardGrid({ sessions, onSelect, onDelete, onRename
   }, []);
 
   // ── 动态布局计算 ──
-  const cols = getCols(sessions.length);
+  const cols = getCols(size.w);
   const cardW = size.w > 0 ? (size.w - GAP * (cols - 1)) / cols : 150;
   const idealCardH = cardW * (4 / 3);
 
@@ -480,9 +492,9 @@ export default function SessionCardGrid({ sessions, onSelect, onDelete, onRename
   const hasCards = sessions.length > 0;
 
   return (
-    <div className="h-full flex flex-col bg-app-surface overflow-hidden">
+    <div className="h-full relative flex flex-col bg-app-surface overflow-hidden">
       {/* Header */}
-      <div className="flex-shrink-0 flex items-center justify-between border-b border-theme-border px-4 py-[9.5px]">
+      <div className="flex-shrink-0 flex items-center justify-between border-b border-theme-border px-4 py-2.5">
         <div className="flex items-center gap-2">
           <div className="flex h-6 w-6 items-center justify-center rounded-md bg-app-surface-alt">
             <Layers size={13} className="text-theme-muted" />
@@ -522,7 +534,11 @@ export default function SessionCardGrid({ sessions, onSelect, onDelete, onRename
               : "opacity-0 -translate-y-4 pointer-events-none"
           }`}
         >
-          <GuidePanel onNewSession={onNewSession} />
+          <GuidePanel 
+            onNewSession={() => setShowTemplateModal(true)} 
+            onShowHistory={() => setShowGuide(false)} 
+            hasHistory={sessions.length > 0}
+          />
         </div>
 
         {/* 卡片网格 */}
@@ -540,7 +556,7 @@ export default function SessionCardGrid({ sessions, onSelect, onDelete, onRename
                 style={{ gridAutoRows: `${cardH}px` }}
               >
                 <button
-                  onClick={onNewSession}
+                  onClick={() => setShowTemplateModal(true)}
                   className="rounded-xl border-2 border-dashed border-theme-border-light hover:border-theme-accent/40 bg-app-surface-alt hover:bg-theme-accent-bg/30 flex flex-col items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer group h-full"
                 >
                   <div className="w-8 h-8 rounded-full bg-app-bg flex items-center justify-center group-hover:bg-theme-accent-bg transition-colors">
@@ -598,6 +614,62 @@ export default function SessionCardGrid({ sessions, onSelect, onDelete, onRename
           )}
         </div>
       </div>
+
+      {/* 模板选择弹窗 */}
+      {showTemplateModal && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="w-[90%] max-w-[520px] max-h-[85%] bg-app-surface rounded-2xl border border-theme-border shadow-2xl flex flex-col overflow-hidden">
+            {/* 弹窗头部 */}
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-theme-border flex-shrink-0">
+              <h3 className="text-sm font-bold text-theme-text">选择模板</h3>
+              <button
+                onClick={() => setShowTemplateModal(false)}
+                className="w-7 h-7 rounded-lg flex items-center justify-center hover:bg-app-surface-alt text-theme-muted hover:text-theme-text transition-colors"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {/* 模板列表 */}
+            <div className="flex-1 overflow-y-auto p-4 scrollbar-thin">
+              <div className="grid grid-cols-2 gap-2.5">
+                {/* 空白简历选项 */}
+                <button
+                  onClick={() => {
+                    setShowTemplateModal(false);
+                    onNewSession();
+                  }}
+                  className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-theme-border-light hover:border-theme-accent/40 bg-app-surface-alt hover:bg-theme-accent-bg/30 p-4 transition-all duration-200 cursor-pointer group"
+                >
+                  <span className="text-2xl">📝</span>
+                  <span className="text-xs font-semibold text-theme-text group-hover:text-theme-accent transition-colors">空白简历</span>
+                  <span className="text-[10px] text-theme-muted leading-tight text-center">从零开始编写你的简历</span>
+                </button>
+
+                {/* 预设模板 */}
+                {RESUME_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    onClick={() => {
+                      setShowTemplateModal(false);
+                      if (onNewSessionWithContent) {
+                        onNewSessionWithContent(tpl.content);
+                      } else {
+                        onNewSession();
+                      }
+                    }}
+                    className="flex flex-col items-center gap-2 rounded-xl border border-theme-border-light hover:border-theme-accent/40 bg-white dark:bg-gray-900 hover:bg-theme-accent-bg/20 p-4 transition-all duration-200 cursor-pointer group"
+                  >
+                    <span className="text-2xl">{tpl.icon}</span>
+                    <span className="text-xs font-semibold text-theme-text group-hover:text-theme-accent transition-colors">{tpl.name}</span>
+                    <span className="text-[10px] text-theme-muted leading-tight text-center line-clamp-2">{tpl.desc}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

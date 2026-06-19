@@ -27,21 +27,24 @@ export function compressHistory(
   const older = history.slice(0, history.length - keepLast);
   const recent = history.slice(history.length - keepLast);
 
-  // 将早期消息压缩为一条摘要
-  const summary = older
+  // 将早期消息压缩为一条摘要（使用 user 角色避免多 system 消息冲突）
+  const summaryParts = older
+    .filter((msg) => msg.role === "user" || msg.role === "assistant")
     .map((msg) => {
       const role = msg.role === "user" ? "用户" : "助手";
       const preview =
-        msg.content.length > 60
-          ? msg.content.slice(0, 60) + "…"
+        msg.content.length > 80
+          ? msg.content.slice(0, 80) + "…"
           : msg.content;
       return `[${role}]: ${preview}`;
-    })
-    .join("；");
+    });
+
+  // 限制摘要总长度，最多保留10条
+  const trimmedParts = summaryParts.slice(-10);
 
   const compressed: Message = {
-    role: "system",
-    content: `[对话历史摘要] ${summary}`,
+    role: "user",
+    content: `[以下是之前对话的摘要，请结合上下文理解后续消息]\n${trimmedParts.join("\n")}`,
   };
 
   return [compressed, ...recent];

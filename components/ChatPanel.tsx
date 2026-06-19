@@ -6,7 +6,7 @@ import { usePayment } from "@/context/PaymentContext";
 import { parseFile } from "@/utils/fileParser";
 import {
   Send, Loader2, Plus, Sparkles, Paperclip, Brain,
-  ChevronDown, Square, User, Bot, Zap, ArrowUp,
+  ChevronDown, Square, User, Bot, Zap, ArrowUp, RotateCcw,
 } from "lucide-react";
 
 /* ───────────── 打字机效果 ───────────── */
@@ -59,15 +59,44 @@ export default function ChatPanel() {
   const {
     chatHistory, isChatting, sendMessage, startNewConversation,
     streamStatus, attachFileText, stopGenerating, markReplyShown,
+    selectedModel, setSelectedModel, retryLastMessage,
   } = useResume();
-  const { incrementUsage, isPremium, usageCount, openPaymentModal } = usePayment();
+  const { incrementUsage, isPremium, usageCount, openPaymentModal, onLimitReachedRef } = usePayment();
   const [input, setInput] = useState("");
   const [isParsing, setIsParsing] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+  const [showModelMenu, setShowModelMenu] = useState(false);
+
+  const MODEL_OPTIONS = [
+    { value: "deepseek-chat", label: "DeepSeek V3", desc: "快速响应" },
+    { value: "deepseek-reasoner", label: "DeepSeek R1", desc: "深度思考" },
+  ];
+  const currentModelLabel = MODEL_OPTIONS.find(m => m.value === selectedModel)?.label || "DeepSeek";
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth" }); }, [chatHistory, isChatting, streamStatus]);
+
+  // 点击外部关闭模型菜单
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target as Node)) {
+        setShowModelMenu(false);
+      }
+    };
+    if (showModelMenu) document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showModelMenu]);
+
+  useEffect(() => {
+    if (onLimitReachedRef) {
+      onLimitReachedRef.current = () => {
+        stopGenerating();
+      };
+      return () => { onLimitReachedRef.current = null; };
+    }
+  }, [onLimitReachedRef, stopGenerating]);
 
   const checkPaymentAndSend = useCallback(async (text: string) => {
     if (isChatting) return;
@@ -115,27 +144,68 @@ export default function ChatPanel() {
   return (
     <div className="flex h-full flex-col bg-app-surface">
       {/* ── Header ── */}
-      <div className="flex flex-shrink-0 items-center justify-between border-b border-theme-border px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <div className="flex h-6 w-6 items-center justify-center rounded-md bg-theme-accent-bg">
+      <div className="flex flex-shrink-0 items-center justify-between gap-2 border-b border-theme-border px-3 py-2.5 overflow-hidden">
+        {/* 左：标题 + 模型 */}
+        <div className="flex items-center gap-2 min-w-0 flex-shrink overflow-hidden">
+          <div className="flex-shrink-0 flex h-6 w-6 items-center justify-center rounded-md bg-theme-accent-bg">
             <Sparkles size={13} className="text-theme-accent" />
           </div>
-          <span className="text-sm font-semibold text-theme-text">AI 对话</span>
-          <span className="rounded-full bg-app-surface-alt px-1.5 py-0.5 text-[10px] text-theme-dim">DeepSeek</span>
+          <span className="text-sm font-semibold text-theme-text whitespace-nowrap">AI 对话</span>
+          {/* 模型选择器 */}
+          <div className="relative flex-shrink-0" ref={modelMenuRef}>
+            <button
+              onClick={() => setShowModelMenu(!showModelMenu)}
+              className="flex items-center gap-0.5 rounded-full bg-app-surface-alt px-1.5 py-0.5 text-[10px] text-theme-dim hover:text-theme-text transition whitespace-nowrap"
+            >
+              {currentModelLabel}
+              <ChevronDown size={9} />
+            </button>
+            {showModelMenu && (
+              <div className="absolute top-full left-0 mt-1 w-44 rounded-lg border border-theme-border bg-app-surface shadow-lg z-50 py-1 animate-fade-slide-in">
+                {MODEL_OPTIONS.map(opt => (
+                  <button
+                    key={opt.value}
+                    onClick={() => { setSelectedModel(opt.value); setShowModelMenu(false); }}
+                    className={`w-full text-left px-3 py-2 text-xs hover:bg-app-surface-alt transition flex items-center justify-between ${
+                      selectedModel === opt.value ? "text-theme-accent" : "text-theme-text"
+                    }`}
+                  >
+                    <div>
+                      <div className="font-medium">{opt.label}</div>
+                      <div className="text-[10px] text-theme-dim">{opt.desc}</div>
+                    </div>
+                    {selectedModel === opt.value && <Sparkles size={12} className="text-theme-accent" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          {/* 用量/Premium 标识 */}
+        {/* 右：用量 + 新对话 */}
+        <div className="flex items-center gap-2 flex-shrink-0">
           {!isPremium ? (
-            <span className="text-[10px] text-theme-dim">{usageCount}/5</span>
+            <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-xs font-bold ${
+              usageCount >= 4
+                ? "bg-red-500 text-white"
+                : usageCount >= 3
+                  ? "bg-amber-500 text-white"
+                  : "bg-blue-500 text-white"
+            }`}>
+              <Zap size={12} />
+              {usageCount} / 5
+            </span>
           ) : (
-            <span className="text-[10px] font-medium text-theme-accent">Pro</span>
+            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-gradient-to-r from-amber-500 to-yellow-400 px-2 py-1 text-xs font-bold text-white">
+              <Sparkles size={12} />
+              Pro
+            </span>
           )}
           <button
             onClick={startNewConversation}
-            className="flex items-center gap-1 rounded-md border border-theme-border-light px-2 py-1 text-xs text-theme-text-secondary transition hover:bg-app-surface-alt hover:text-theme-text"
+            className="flex-shrink-0 flex items-center justify-center h-7 w-7 rounded-md border border-theme-border-light text-theme-text-secondary transition hover:bg-app-surface-alt hover:text-theme-text"
+            title="新对话"
           >
-            <Plus size={11} />
-            新对话
+            <Plus size={14} />
           </button>
         </div>
       </div>
@@ -223,6 +293,18 @@ export default function ChatPanel() {
                       <span>{msg.streamStatus || streamStatus || "正在处理…"}</span>
                     </div>
                   ) : null}
+
+                  {/* 错误消息重试按钮 */}
+                  {isError && (
+                    <button
+                      onClick={() => retryLastMessage()}
+                      disabled={isChatting}
+                      className="mt-2 flex items-center gap-1 text-xs text-theme-accent hover:underline disabled:opacity-50"
+                    >
+                      <RotateCcw size={12} />
+                      重试
+                    </button>
+                  )}
                 </div>
               </div>
             );
