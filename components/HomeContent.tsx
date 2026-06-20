@@ -4,17 +4,22 @@ import { useRef, useCallback, useMemo, useState } from "react";
 import { ResumeProvider, useResume } from "@/context/ResumeContext";
 import ResumeEditor from "@/components/ResumeEditor";
 import ResumePreview from "@/components/ResumePreview";
-import { ArrowLeft, FileText, FileType2, Save, Bot, Hash, Eye } from "lucide-react";
+import { ArrowLeft, FileText, FileType2, Save, Bot, Hash, Eye, LogIn, User, Crown } from "lucide-react";
 import ChatPanel from "@/components/ChatPanel";
 import PaymentModal from "@/components/PaymentModal";
+import LoginModal from "@/components/LoginModal";
 import SessionCardGrid from "@/components/SessionCardGrid";
 import DiffViewer from "@/components/DiffViewer";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useAuth } from "@/context/AuthContext";
+import { usePayment } from "@/context/PaymentContext";
 
 /** 主内容区：编辑 + 预览 + AI 对话 三栏布局 */
 function MainContent() {
   const { viewMode, sessions, resumeText, isChatting, activeSessionId, switchToSession, deleteSessionCard, renameSessionCard, backToGrid, pendingOperations, pendingPreviewText, acceptDiff, rejectDiff, selectedModel, createSessionFromTemplate } = useResume();
+  const { isLoggedIn, user, openLoginModal, logout } = useAuth();
+  const { isPremium, openPaymentModal } = usePayment();
 
   const modelLabel = useMemo(() => {
     const map: Record<string, string> = { "deepseek-chat": "DeepSeek V3", "deepseek-reasoner": "DeepSeek R1" };
@@ -219,6 +224,41 @@ function MainContent() {
       {/* 底部状态栏 */}
       <div className={`flex-shrink-0 flex items-center justify-between border-t border-theme-border bg-app-surface select-none ${isMobile ? "px-3 py-0.5 text-[10px] text-theme-dim" : "px-4 py-1 text-[11px] text-theme-dim"}`}>
         <div className="flex items-center gap-4">
+          {/* 登录入口 */}
+          {isLoggedIn ? (
+            <span className="inline-flex items-center gap-1.5 text-theme-text-secondary">
+              <User size={11} className="text-theme-accent" />
+              <span>{user?.nickname || user?.name || "用户"}</span>
+              <button
+                onClick={logout}
+                className="text-theme-dim hover:text-red-400 transition-colors ml-1"
+                title="退出登录"
+              >
+                <LogIn size={11} className="rotate-180" />
+              </button>
+            </span>
+          ) : (
+            <button
+              onClick={openLoginModal}
+              className="inline-flex items-center gap-1 text-theme-text-secondary hover:text-theme-accent transition-colors"
+            >
+              <LogIn size={11} />
+              <span>登录</span>
+            </button>
+          )}
+          {!isPremium && (
+            <>
+              <div className="w-px h-3 bg-theme-border flex-shrink-0" />
+              <button
+                onClick={openPaymentModal}
+                className="inline-flex items-center gap-1 text-theme-accent hover:opacity-80 transition-colors"
+              >
+                <Crown size={11} />
+                <span>升级</span>
+              </button>
+            </>
+          )}
+          <div className="w-px h-3 bg-theme-border flex-shrink-0" />
           <span className="inline-flex items-center gap-1">
             <FileType2 size={11} />
             {charCount > 0 ? `${charCount.toLocaleString()} 字` : "暂无内容"}
@@ -261,6 +301,7 @@ function HomeContentInner() {
         <MainContent />
       </section>
       <PaymentModal />
+      <LoginModal />
     </main>
   );
 }

@@ -1,6 +1,8 @@
 "use client";
 
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
+import { useAuth } from "./AuthContext";
+import { bindOrder } from "@/utils/authService";
 
 // ── 支付状态 ──
 const LS_PAYMENT = "ro_payment";
@@ -14,12 +16,14 @@ interface PaymentState {
 }
 
 interface PaymentContextValue extends PaymentState {
-  incrementUsage: () => boolean; // 返回 true 表示还有额度
+  incrementUsage: () => boolean;
   unlockPremium: () => void;
   openPaymentModal: () => void;
   closePaymentModal: () => void;
   resetUsage: () => void;
   onLimitReachedRef: React.MutableRefObject<(() => void) | null>;
+  /** 绑定支付订单到已登录用户 */
+  bindOrderToUser: (orderId: string) => Promise<void>;
 }
 
 const PaymentContext = createContext<PaymentContextValue | null>(null);
@@ -51,6 +55,8 @@ function saveUsage(count: number) {
 }
 
 export function PaymentProvider({ children }: { children: React.ReactNode }) {
+  const { isLoggedIn, isPremium: authIsPremium } = useAuth();
+
   const [isPremium, setIsPremium] = useState(() => {
     const data = loadPayment();
     return data.isPremium;
@@ -62,7 +68,15 @@ export function PaymentProvider({ children }: { children: React.ReactNode }) {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const onLimitReachedRef = useRef<(() => void) | null>(null);
 
-  // 检查是否超出免费额度，自动弹出支付弹窗
+  // 登录后从 Auth 同步 isPremium
+  useEffect(() => {
+    if (isLoggedIn && authIsPremium && !isPremium) {
+      setIsPremium(true);
+      savePayment(true);
+    }
+  }, [isLoggedIn, authIsPremium, isPremium]);
+
+  // 检查是否超出免费额度
   const checkAndShowPayment = useCallback(() => {
     if (!isPremium && usageCount >= FREE_LIMIT) {
       setShowPaymentModal(true);
@@ -73,7 +87,7 @@ export function PaymentProvider({ children }: { children: React.ReactNode }) {
     checkAndShowPayment();
   }, [checkAndShowPayment]);
 
-  /** 增加使用次数，返回 true 表示还可以继续使用 */
+  /** 增加使用次数 */
   const incrementUsage = useCallback((): boolean => {
     if (isPremium) return true;
     const newCount = usageCount + 1;
@@ -91,6 +105,16 @@ export function PaymentProvider({ children }: { children: React.ReactNode }) {
     setIsPremium(true);
     savePayment(true);
     setShowPaymentModal(false);
+  }, []);
+
+  /** 将支付订单绑定到当前登录用户 */
+  const bindOrderToUser = useCallback(async (orderId: string) => {
+    const result = await bindOrder(orderId);
+    if (result.isPremium) {
+      setIsPremium(true);
+      savePayment(true);
+      setShowPaymentModal(false);
+    }
   }, []);
 
   const openPaymentModal = useCallback(() => {
@@ -118,6 +142,7 @@ export function PaymentProvider({ children }: { children: React.ReactNode }) {
         closePaymentModal,
         resetUsage,
         onLimitReachedRef,
+        bindOrderToUser,
       }}
     >
       {children}
