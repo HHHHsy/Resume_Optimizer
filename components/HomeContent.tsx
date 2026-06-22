@@ -119,7 +119,9 @@ function MainContent() {
                         <span>返回</span>
                       </button>
                       <div className="w-px h-4 bg-theme-border" />
-                      <FileText size={14} className="text-theme-text-secondary flex-shrink-0" />
+                      <div className="flex h-6 w-6 items-center justify-center rounded-md bg-app-surface-alt flex-shrink-0">
+                        <FileText size={13} className="text-theme-text-secondary" />
+                      </div>
                       <span className="text-sm font-semibold text-theme-text truncate">{sessionTitle}</span>
                     </div>
                     <div className="flex-1 overflow-hidden">
@@ -182,7 +184,9 @@ function MainContent() {
                       <span>返回</span>
                     </button>
                     <div className="w-px h-4 bg-theme-border" />
-                    <FileText size={14} className="text-theme-text-secondary flex-shrink-0" />
+                    <div className="flex h-6 w-6 items-center justify-center rounded-md bg-app-surface-alt flex-shrink-0">
+                      <FileText size={13} className="text-theme-text-secondary" />
+                    </div>
                     <span className="text-sm font-semibold text-theme-text truncate">{sessionTitle}</span>
                   </div>
                   <div className="flex-1 overflow-hidden">
@@ -197,7 +201,7 @@ function MainContent() {
           <div className="flex-shrink-0 w-px bg-theme-border" />
 
           {/* 预览 — 占比最大（有待审核操作时显示 DiffViewer） */}
-          <div className="flex-[2.5] min-w-0 overflow-hidden">
+          <div className="flex-[2.5] min-w-0 overflow-hidden flex flex-col">
             <ErrorBoundary>
               {pendingOperations ? (
                 <DiffViewer
@@ -213,7 +217,7 @@ function MainContent() {
           </div>
 
           {/* 右栏：AI 对话 */}
-          <div className="flex-[1.5] min-w-0 overflow-hidden border-l border-theme-border">
+          <div className="flex-[1.5] min-w-0 overflow-hidden border-l border-theme-border flex flex-col">
             <ErrorBoundary>
               <ChatPanel />
             </ErrorBoundary>
