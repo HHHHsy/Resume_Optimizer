@@ -12,14 +12,14 @@ import {
   PREMIUM_SERVICE,
 } from "@/utils/payService";
 
-type PayStep = "idle" | "creating" | "ready" | "success" | "success_no_auth" | "error";
+type PayStep = "idle" | "needs_login" | "creating" | "ready" | "success" | "success_no_auth" | "error";
 
 const POLL_INTERVAL = 2000; // 轮询间隔 2 秒
 
 export default function PaymentModal() {
   const { showPaymentModal, closePaymentModal, unlockPremium, usageCount, bindOrderToUser } =
     usePayment();
-  const { isLoggedIn, openLoginModal } = useAuth();
+  const { isLoggedIn, openLoginModal, onLoginSuccessRef } = useAuth();
 
   const [step, setStep] = useState<PayStep>("idle");
   const [codeUrl, setCodeUrl] = useState("");
@@ -117,9 +117,20 @@ export default function PaymentModal() {
     }
   }, [startPolling]);
 
-  // 弹窗打开时自动初始化支付
+  // 弹窗打开时检查登录状态，未登录先引导登录，已登录自动初始化支付
   useEffect(() => {
     if (showPaymentModal && step === "idle") {
+      if (!isLoggedIn) {
+        // 未登录：引导用户登录
+        setStep("needs_login");
+        onLoginSuccessRef.current = () => {
+          if (mountedRef.current) {
+            initPayment();
+          }
+        };
+        openLoginModal();
+        return;
+      }
       initPayment();
     }
     if (!showPaymentModal && step !== "idle") {
@@ -130,7 +141,7 @@ export default function PaymentModal() {
       setErrorMsg("");
       orderIdRef.current = "";
     }
-  }, [showPaymentModal, step, initPayment]);
+  }, [showPaymentModal, step, initPayment, isLoggedIn, openLoginModal, onLoginSuccessRef]);
 
   // 手动检查支付状态
   const handleManualCheck = async () => {
@@ -232,6 +243,34 @@ export default function PaymentModal() {
               </div>
             )}
 
+            {step === "needs_login" && (
+              <div className="flex flex-col items-center justify-center w-[220px] py-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-theme-accent/20 mb-2">
+                  <LogIn size={18} className="text-theme-accent" />
+                </div>
+                <p className="text-sm font-medium text-theme-text mb-1">
+                  请先登录
+                </p>
+                <p className="text-xs text-theme-muted mb-3 text-center">
+                  支付前需要先登录账号
+                </p>
+                <button
+                  onClick={() => {
+                    onLoginSuccessRef.current = () => {
+                      if (mountedRef.current) {
+                        initPayment();
+                      }
+                    };
+                    openLoginModal();
+                  }}
+                  className="flex items-center gap-1.5 rounded-lg bg-theme-accent px-4 py-2 text-xs font-semibold text-white hover:opacity-90 transition"
+                >
+                  <LogIn size={13} />
+                  登录 / 注册
+                </button>
+              </div>
+            )}
+
             {step === "creating" && (
               <div className="flex flex-col items-center justify-center w-[131px] h-[131px]">
                 <span className="h-6 w-6 animate-spin rounded-full border-2 border-[#07C160]/30 border-t-[#07C160]" />
@@ -290,15 +329,19 @@ export default function PaymentModal() {
               </div>
             )}
 
-            <div className="flex items-center gap-1.5 mt-3 text-xs text-theme-muted">
-              <ScanLine size={13} className="text-[#07C160]" />
-              请使用微信扫描二维码完成支付
-            </div>
-            <div className="flex items-baseline gap-1 mt-2">
-              <span className="text-sm text-theme-muted">¥</span>
-              <span className="text-2xl font-bold text-theme-text">{PREMIUM_SERVICE.price}</span>
-              <span className="text-xs text-theme-muted">/月</span>
-            </div>
+            {(step !== "idle" && step !== "needs_login") && (
+              <div className="flex items-center gap-1.5 mt-3 text-xs text-theme-muted">
+                <ScanLine size={13} className="text-[#07C160]" />
+                请使用微信扫描二维码完成支付
+              </div>
+            )}
+            {(step !== "idle" && step !== "needs_login") && (
+              <div className="flex items-baseline gap-1 mt-2">
+                <span className="text-sm text-theme-muted">¥</span>
+                <span className="text-2xl font-bold text-theme-text">{PREMIUM_SERVICE.price}</span>
+                <span className="text-xs text-theme-muted">/月</span>
+              </div>
+            )}
           </div>
 
           {/* 功能列表 */}
